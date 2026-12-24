@@ -39,7 +39,7 @@ WORKDAY_PER_RUN = 20         # Workday companies fetched per run (oldest first, 
                              # rate-limits GitHub's shared IPs, so we spread the load across runs.
 WORKDAY_MAX_BUSY = 3         # stop reading Workday for this run after this many busy servers
 WORKDAY_DELAY = 2.5          # seconds between Workday requests
-SMARTRECRUITERS_MINUTES = 10 # skip SmartRecruiters if read this recently (so every 15-min run reads it)
+SMARTRECRUITERS_MINUTES = 10 # skip SmartRecruiters if read this recently (so every normal run reads it)
 BACKFILL_EXISTING = False    # True: alert for matching roles that ALREADY exist when a company is
                              # first seen. False: silently record them, alert only on new postings.
 MAX_DESC_FETCHES_PER_RUN = 150  # cap on description downloads per run; the rest wait for the next run

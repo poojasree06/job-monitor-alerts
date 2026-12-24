@@ -1,6 +1,6 @@
 # GitHub setup
 
-After this, the bot runs on GitHub every 15 minutes with your laptop off.
+After this, the bot runs on GitHub on a timer, with your laptop off.
 
 ## 1. The repo
 
@@ -51,7 +51,8 @@ At https://cron-job.org create a free account, then **Create cronjob**:
 |---|---|
 | Title | `Job alerts` |
 | URL | `https://api.github.com/repos/poojasree06/job-monitor-alerts/actions/workflows/job_monitor.yml/dispatches` |
-| Schedule | Every 15 minutes |
+| Schedule | Your choice, for example `0 5-23 * * *` (every hour, 5 AM to 11 PM). Not faster than every 15 minutes |
+| Time zone | `Asia/Kolkata` |
 | Notify me when execution fails | On |
 
 In the **Advanced** tab:
@@ -70,7 +71,8 @@ is wrong or the key doesn't include this repo.
 
 ## Good to know
 
-- **Stop alerts:** switch the cronjob off
+- **Pause alerts:** switch the cronjob off on cron-job.org, and on again to resume
+- **Change how often it checks:** change the cronjob's schedule. No code change is needed
 - **Change filters or companies:** edit `monitor.py` in your repo
 - **A key or token leaks:** delete the key in GitHub settings, or send `/revoke` to @BotFather
 - **GitHub's terms** say Actions is meant for software projects, so a personal alert bot is a grey area.

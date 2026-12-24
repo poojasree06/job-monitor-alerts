@@ -53,7 +53,8 @@ To add a company, open its careers page and look at the address of a job:
 
 ## How often it checks
 
-The timer starts a run every 15 minutes. Each run checks all companies except Workday ones, which are
+The bot runs on a timer you can change at any time (see GITHUB_SETUP.md). Jobs posted between runs are
+picked up by the next one. Each run checks all companies except Workday ones, which are
 read up to 20 per run in rotation, because Workday limits how often it can be read. If a Workday server
 is busy, its companies wait for a later run and the others carry on.
 

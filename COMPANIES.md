@@ -1,8 +1,8 @@
 # Companies
 
-## Checked every 15 minutes (145)
+## Checked on every run (145)
 
-ADP, ServiceNow and Uber are checked every 30 to 60 minutes.
+ADP is checked at most once an hour, ServiceNow and Uber at most every 30 minutes.
 
 | | |
 |---|---|
