@@ -53,6 +53,7 @@ To add a company, open its careers page and look at the address of a job:
 ## How often it checks
 
 Every run checks all companies except: SmartRecruiters at most every 30 minutes, and Workday up to 20
-companies per run in rotation, because Workday limits how often it can be read.
+companies per run in rotation, because Workday limits how often it can be read. If a Workday server is
+busy, its companies wait for a later run and the others carry on.
 
 To run it on GitHub with your laptop off, follow [GITHUB_SETUP.md](GITHUB_SETUP.md).

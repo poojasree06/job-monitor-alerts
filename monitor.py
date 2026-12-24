@@ -32,6 +32,7 @@ RUN_BUDGET_SECONDS = 420     # after this, no new job-description downloads (res
 WORKDAY_BUDGET_SECONDS = 240 # max time spent listing Workday companies per run
 WORKDAY_PER_RUN = 20         # Workday companies fetched per run (oldest first, round-robin). Workday
                              # rate-limits GitHub's shared IPs, so we spread the load across runs.
+WORKDAY_MAX_BUSY = 3         # stop reading Workday for this run after this many busy servers
 WORKDAY_DELAY = 2.5          # seconds between Workday requests
 SMARTRECRUITERS_MINUTES = 30 # check SmartRecruiters companies at most this often
 BACKFILL_EXISTING = False    # True: alert for matching roles that ALREADY exist when a company is
@@ -95,8 +96,8 @@ TOO_SENIOR_TITLE = re.compile(
 # NOTE: "remote" is intentionally NOT here: it matches "Remote - US", "Remote - Germany", etc.
 # Roles like "Remote - India" are still caught by "india".
 LOCATION_REGEX = re.compile(
-    r"\b(india|bengaluru|bangalore|hyderabad|pune|gurugram|gurgaon|chennai|noida|mumbai|delhi|"
-    r"kolkata|ahmedabad|kochi|coimbatore|thiruvananthapuram|trivandrum)\b",
+    r"\b(india|bengaluru|bangalore|hyderabad|pune?|gurugram|gurgaon|chennai|noida|mumbai|delhi|"
+    r"kolkata|ahmedabad|kochi|coimbatore|thiruvananthapuram|trivandrum)\b",  # "pun" is Avalara's code for Pune
     re.I,
 )
 MULTI_LOCATION = re.compile(r"^\d+\s+locations?$", re.I)  # Workday shows "3 Locations"
@@ -205,6 +206,8 @@ SMARTRECRUITERS = {
     "eurofins": "Eurofins",
     "shipsy": "Shipsy",
     "WesternDigital": "Western Digital",
+    "Nagarro1": "Nagarro",
+    "Experian": "Experian",
 }
 # (Display Name, host, tenant, site_name)
 WORKDAY = [
@@ -289,6 +292,22 @@ WORKDAY = [
     ("Motorola Solutions", "motorolasolutions.wd5.myworkdayjobs.com", "motorolasolutions", "Careers"),
     ("Equifax", "equifax.wd5.myworkdayjobs.com", "equifax", "External"),
     ("Snap", "snapchat.wd1.myworkdayjobs.com", "snapchat", "snap"),
+    ("Amgen", "amgen.wd1.myworkdayjobs.com", "amgen", "Careers"),
+    ("Medtronic", "medtronic.wd1.myworkdayjobs.com", "medtronic", "MedtronicCareers"),
+    ("Sanofi", "sanofi.wd3.myworkdayjobs.com", "sanofi", "SanofiCareers"),
+    ("MSD", "msd.wd5.myworkdayjobs.com", "msd", "SearchJobs"),
+    ("Evernorth (Cigna)", "cigna.wd5.myworkdayjobs.com", "cigna", "cignacareers"),
+    ("Invesco", "invesco.wd1.myworkdayjobs.com", "invesco", "IVZ"),
+    ("Bank of America", "ghr.wd1.myworkdayjobs.com", "ghr", "lateral-apac"),
+    ("Finastra", "finastra.wd3.myworkdayjobs.com", "finastra", "FINC"),
+    ("PTC", "ptc.wd1.myworkdayjobs.com", "ptc", "PTC"),
+    ("Synchrony", "synchronyfinancial.wd5.myworkdayjobs.com", "synchronyfinancial", "careers"),
+    ("SUSE", "suse.wd3.myworkdayjobs.com", "suse", "Jobsatsuse"),
+    ("Avalara", "avalara.wd1.myworkdayjobs.com", "avalara", "avalara_careers"),
+    ("Bentley Systems", "bentleysystems.wd5.myworkdayjobs.com", "bentleysystems", "bentley"),
+    ("Comcast", "comcast.wd115.myworkdayjobs.com", "comcast", "Comcast_Careers"),
+    ("Synechron", "synechron.wd1.myworkdayjobs.com", "synechron", "SynechronCareers"),
+    ("ModMed", "modmed.wd501.myworkdayjobs.com", "modmed", "ModMed12"),
 ]
 
 
@@ -303,6 +322,9 @@ ORACLE = [
     ("DP World", "ehpv.fa.em2.oraclecloud.com", "CX_1"),
     ("EXL", "fa-ewjt-saasfaprod1.fa.ocs.oraclecloud.com", "CX_2"),
     ("Kotak Mahindra Bank", "hcbt.fa.em2.oraclecloud.com", "CX"),
+    ("Emerson", "hdjq.fa.us2.oraclecloud.com", "CX_1"),
+    ("Icertis", "iaaviz.fa.ocs.oraclecloud.com", "Jobs-at-Icertis"),
+    ("Zensar", "fa-etvl-saasfaprod1.fa.ocs.oraclecloud.com", "CX_1"),
 ]
 
 
@@ -571,7 +593,8 @@ def fetch_smartrecruiters(slug, name):
         content = data.get("content", [])
         for j in content:
             loc = j.get("location") or {}
-            loc_str = ", ".join(p for p in [loc.get("city"), loc.get("country")] if p) or "Unknown"
+            country = "India" if loc.get("country") == "in" else loc.get("country")
+            loc_str = ", ".join(p for p in [loc.get("city"), country] if p) or "Unknown"
             out.append({
                 "id": f"sr:{slug}:{j['id']}",
                 "company": name,
@@ -863,19 +886,30 @@ def run_source(src: dict):
         return src, None, e
 
 
-def run_workday_batch(batch: list, deadline: float) -> list:
-    """Workday companies one after another. Stops early if we run out of time or Workday
-    starts rate-limiting this IP (the other companies would just be rate-limited too)."""
-    results = []
-    for src in batch:
+def run_workday_batch(queue: list, deadline: float) -> list:
+    """Reads up to WORKDAY_PER_RUN companies, one after another. When a Workday server (wd1, wd5...)
+    says "slow down", its other companies are left for the next run. After WORKDAY_MAX_BUSY
+    busy servers we stop altogether."""
+    results, busy, read = [], set(), 0
+    for src in queue:
+        if read >= WORKDAY_PER_RUN:
+            break
         if time.monotonic() > deadline:
             print("::notice::Workday time budget used up, remaining companies wait for next run")
             break
+        server = src["args"][1].split(".", 1)[1]  # "nvidia.wd5.myworkdayjobs.com" -> "wd5.my..."
+        if server in busy:
+            continue
         res = run_source(src)
         results.append(res)
         if isinstance(res[2], RateLimited):
-            print("::notice::Workday is rate-limiting this IP, skipping the rest this run")
-            break
+            busy.add(server)
+            if len(busy) >= WORKDAY_MAX_BUSY:
+                print("::notice::Several Workday servers are busy, skipping the rest this run")
+                break
+        else:
+            read += 1
+    print(f"Workday: {read} companies read, busy servers: {sorted(busy) or 'none'}")
     return results
 
 
@@ -947,9 +981,9 @@ def main():
     sr_cutoff = (datetime.now(timezone.utc) - timedelta(minutes=SMARTRECRUITERS_MINUTES)).isoformat()
     others = [s for s in sources if not s["label"].startswith("wd2/")
               and not (s["label"].startswith("sr/") and last_fetched.get(s["label"], "") > sr_cutoff)]
-    wd_batch = sorted(wd_all, key=lambda s: last_fetched.get(s["label"], ""))[:WORKDAY_PER_RUN]
+    wd_queue = sorted(wd_all, key=lambda s: last_fetched.get(s["label"], ""))
     with ThreadPoolExecutor(max_workers=7) as ex:
-        wd_future = ex.submit(run_workday_batch, wd_batch, start + WORKDAY_BUDGET_SECONDS)
+        wd_future = ex.submit(run_workday_batch, wd_queue, start + WORKDAY_BUDGET_SECONDS)
         results = list(ex.map(run_source, others))
         results += wd_future.result()
 
@@ -958,8 +992,9 @@ def main():
     ok_labels, rate_limited_hosts = set(), set()
     for src, jobs, err in results:
         label = src["label"]
-        if isinstance(err, RateLimited):  # not a failure: retried first on the next run
-            print(f"::notice::{label} rate-limited by Workday, will retry next run")
+        if isinstance(err, RateLimited):  # not a failure: goes to the back of the queue
+            print(f"::notice::{label} rate-limited by Workday, will retry later")
+            last_fetched[label] = datetime.now(timezone.utc).isoformat()
             continue
         if err is not None:
             failed.append(src)

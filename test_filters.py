@@ -1,6 +1,7 @@
 """Offline checks of the filter rules. Run: python -m unittest test_filters"""
 import unittest
 
+import monitor
 from monitor import check_job, group_pending, title_skip_reason
 
 JAVA_DESC = "You will build services in Java and Spring Boot. "
@@ -81,6 +82,27 @@ class Alerts(unittest.TestCase):
         a, b, c = job("SWE", "one", "Pune"), job("SWE", "one", "Chennai"), job("SWE", "two", "Pune")
         groups = group_pending([a, b, c])
         self.assertEqual([g["locations"] for g in groups], [["Pune", "Chennai"], ["Pune"]])
+
+
+class WorkdayQueue(unittest.TestCase):
+    def run_queue(self, servers, busy):
+        def fetch(name, host):
+            if host.split(".")[1] in busy:
+                raise monitor.RateLimited(name)
+            return []
+        queue = [{"label": f"wd2/{n}", "fn": fetch, "args": (n, f"{n}.{sv}.myworkdayjobs.com")}
+                 for n, sv in enumerate(servers)]
+        done = monitor.run_workday_batch(queue, float("inf"))
+        return [r[0]["args"][0] for r in done]
+
+    def test_busy_server_does_not_block_the_others(self):
+        self.assertEqual(self.run_queue(["wd1", "wd5", "wd1", "wd5", "wd3"], {"wd1"}), [0, 1, 3, 4])
+
+    def test_stops_when_several_servers_are_busy(self):
+        self.assertEqual(self.run_queue(["wd1", "wd3", "wd5", "wd12"], {"wd1", "wd3", "wd5"}), [0, 1, 2])
+
+    def test_reads_a_limited_number_per_run(self):
+        self.assertEqual(len(self.run_queue(["wd1"] * 50, set())), monitor.WORKDAY_PER_RUN)
 
 
 if __name__ == "__main__":
