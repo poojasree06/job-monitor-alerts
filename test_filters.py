@@ -1,0 +1,87 @@
+"""Offline checks of the filter rules. Run: python -m unittest test_filters"""
+import unittest
+
+from monitor import check_job, group_pending, title_skip_reason
+
+JAVA_DESC = "You will build services in Java and Spring Boot. "
+
+
+def job(title, desc="", location="Bengaluru, India"):
+    return {"id": "gh:test:1", "company": "Test", "title": title, "location": location, "desc": desc}
+
+
+def decide(title, desc=JAVA_DESC, location="Bengaluru, India"):
+    """('ok', experience label) or ('skip', reason), as the monitor would decide."""
+    j = job(title, desc, location)
+    reason = title_skip_reason(j)
+    return ("skip", reason) if reason else check_job(j)
+
+
+class Titles(unittest.TestCase):
+    def test_accepted(self):
+        for t in ["Java Developer", "Junior Java Developer", "Java/Python Developer", "Software Engineer II",
+                  "Backend Engineer", "Back End Developer", "SDE-2", "Full Stack Engineer",
+                  "Member of Technical Staff", "Spring Boot Developer", "Entry Level Software Engineer", "Software Dev Engineer II",
+                  "Platform Engineer 2", "AWS Dev_Java_2 to 3yrs_RA"]:
+            self.assertEqual(decide(t)[0], "ok", t)
+
+    def test_skipped(self):
+        for t in ["Senior Java Developer", "Sr. Java Developer", "Lead Java Engineer", "Staff Software Engineer",
+                  "Java Architect", "Java Intern", "Graduate Software Engineer", "Python Developer",
+                  "Data Engineer", "Machine Learning Engineer", "Software Engineer, iOS",
+                  "Software Engineer in Test", "Java SDET", "API Software Engineer - AVP", "Dev_Java_6 to 9yrs", "Software Engineer, Test", "Software Engineer (College Grad)", "Sales Manager", "JavaScript Developer"]:
+            self.assertEqual(decide(t)[0], "skip", t)
+
+    def test_location(self):
+        self.assertEqual(decide("Java Developer", location="Austin, US"), ("skip", "not in India"))
+        self.assertEqual(decide("Java Developer", location="Indianapolis"), ("skip", "not in India"))
+        self.assertEqual(decide("Java Developer", location="Kochi")[0], "ok")
+
+
+class Java(unittest.TestCase):
+    def test_general_title_needs_java_in_description(self):
+        self.assertEqual(decide("Software Engineer", "We use Go and Python."),
+                         ("skip", "no Java in description"))
+        self.assertEqual(decide("Software Engineer", "Strong JavaScript skills."),
+                         ("skip", "no Java in description"))
+        self.assertEqual(decide("Software Engineer", "Experience in Java, Python or Go.")[0], "ok")
+
+
+class Years(unittest.TestCase):
+    def check(self, text, expected):
+        self.assertEqual(decide("Java Developer", JAVA_DESC + text), expected, text)
+
+    def test_years(self):
+        self.check("0-2 years of experience.", ("ok", "0-2 years"))
+        self.check("1-3 years of experience.", ("ok", "1-3 years"))
+        self.check("2+ years of experience.", ("ok", "2+ years"))
+        self.check("3-5 years of experience.", ("ok", "3-5 years (stretch)"))
+        self.check("3+ years of experience.", ("ok", "3+ years (stretch)"))
+        self.check("0+ years of experience.", ("ok", "0+ years"))
+        self.check("4+ years of experience.", ("skip", "asks for 4+ years"))
+        self.check("Minimum five years of experience.", ("skip", "asks for 5+ years"))
+        self.check("", ("ok", "not specified"))
+        self.check("Candidate persona: 3-4 years in SaaS integrations.", ("ok", "3-4 years (stretch)"))
+        self.check("We have been innovating for 40 years to create solutions.", ("ok", "not specified"))
+
+    def test_years_in_title_win(self):
+        for title, expected in [
+            ("Software Engineer - Backend (5-7) YOE, Core", ("skip", "asks for 5-7 years")),
+            ("Software Engineer (Data Platform, 3-5 years)", ("ok", "3-5 years (stretch)")),
+            ("Java Developer (1 - 2 years of experience)", ("ok", "1-2 years")),
+            ("Java Developer (06 months - 24 months experience)", ("ok", "0-2 years")),
+            ("Java Developer (8+ yrs)", ("skip", "asks for 8+ years")),
+            ("Software Engineer (004)", ("ok", "3+ years (stretch)")),
+        ]:
+            self.assertEqual(decide(title, JAVA_DESC + "3+ years of experience."), expected, title)
+
+
+class Alerts(unittest.TestCase):
+    def test_grouping(self):
+        a, b, c = job("SWE", "one", "Pune"), job("SWE", "one", "Chennai"), job("SWE", "two", "Pune")
+        groups = group_pending([a, b, c])
+        self.assertEqual([g["locations"] for g in groups], [["Pune", "Chennai"], ["Pune"]])
+
+
+if __name__ == "__main__":
+    unittest.main()

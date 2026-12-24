@@ -12,7 +12,7 @@ sources = (
 rows = []
 for fn, args in sources:
     try:
-        rows += [j for j in fn(*args) if matches_filters(j)]
+        rows += [j for j in fn(*args) if not title_skip_reason(j)]
     except Exception as e:
         print("failed:", args[0], e)
 

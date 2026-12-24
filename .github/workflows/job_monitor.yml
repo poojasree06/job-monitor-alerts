@@ -1,16 +1,15 @@
 name: Job Monitor
 
+# Started every 15 minutes by an outside timer (see GITHUB_SETUP.md). There is no "schedule:" here
+# on purpose: GitHub's own timer often runs hours late, and GitHub switches off scheduled workflows
+# in public repos after 60 days without activity.
 on:
-  schedule:
-    # Public repo: every 15 min is free. Private repo: use "*/30" or hourly,
-    # otherwise you will exceed the 2,000 free minutes/month.
-    - cron: "*/25 * * * *"
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: write # to save seen_jobs.json on the "state" branch
 
-# Never let two runs overlap (avoids duplicate alerts and push conflicts)
+# Never two runs at once: that could send the same job twice
 concurrency:
   group: job-monitor
   cancel-in-progress: false
@@ -18,32 +17,25 @@ concurrency:
 jobs:
   check-jobs:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 14
     steps:
-      - name: Checkout repo
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
 
-      # - name: Install requests
-      #   run: pip install requests
+      - name: Load the jobs already handled
+        id: load
+        run: bash .github/state.sh load
 
-      - name: Install dependencies
-        run: pip install -r requirements.txt
-
-      - name: Run monitor
+      - name: Check for new jobs
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python monitor.py
+        run: python -u monitor.py
 
-      - name: Commit updated state
-        if: always()
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add seen_jobs.json
-          git diff --staged --quiet || (git commit -m "Update seen jobs" && git push)
+      - name: Save the jobs already handled
+        if: always() && steps.load.outcome == 'success'
+        run: bash .github/state.sh save

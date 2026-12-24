@@ -2,6 +2,7 @@ import html
 import json
 import os
 import re
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
@@ -16,26 +17,31 @@ try:  # optional: lets you keep the two Telegram values in a local .env file
 except ImportError:  # e.g. GitHub Actions, where only `requests` is installed
     pass
 
-TELEGRAM_BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"].strip().strip("\"'")
-TELEGRAM_CHAT_ID = os.environ["TELEGRAM_CHAT_ID"].strip().strip("\"'")
+TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip().strip("\"'")
+TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "").strip().strip("\"'")
 STATE_FILE = "seen_jobs.json"
+DRY_RUN_FILE = "dry_run_results.json"  # every decision of the last --dry-run
 MAX_ALERTS_PER_RUN = 25      # leftovers are sent on the next run (avoids Telegram rate limits)
 MAX_RETRIES = 3              # give up on a job whose description keeps failing to load
 FAIL_ALERT_AFTER = 3         # Telegram alert when a source fails this many runs in a row
 PRUNE_AFTER_DAYS = 45        # forget job IDs not seen in any successful fetch for this long
-WORKDAY_MAX_JOBS = 200       # max postings read per Workday company (20 per page)
+WORKDAY_MAX_JOBS = 100       # max postings read per Workday company (20 per page, newest first)
+WORKDAY_FRESH_DAYS = 7       # Workday jobs posted longer ago than this are never alerted
+ORACLE_MAX_JOBS = 100        # max postings read per Oracle company (newest first)
 RUN_BUDGET_SECONDS = 420     # after this, no new job-description downloads (rest wait for next run)
-WORKDAY_BUDGET_SECONDS = 150 # max time spent listing Workday companies per run
-WORKDAY_PER_RUN = 6          # Workday companies fetched per run (oldest first, round-robin). Workday
+WORKDAY_BUDGET_SECONDS = 240 # max time spent listing Workday companies per run
+WORKDAY_PER_RUN = 20         # Workday companies fetched per run (oldest first, round-robin). Workday
                              # rate-limits GitHub's shared IPs, so we spread the load across runs.
 WORKDAY_DELAY = 2.5          # seconds between Workday requests
-BACKFILL_EXISTING = True     # True: alert for matching roles that ALREADY exist when a company is
+SMARTRECRUITERS_MINUTES = 30 # check SmartRecruiters companies at most this often
+BACKFILL_EXISTING = False    # True: alert for matching roles that ALREADY exist when a company is
                              # first seen. False: silently record them, alert only on new postings.
 MAX_DESC_FETCHES_PER_RUN = 150  # cap on description downloads per run; the rest wait for the next run
 
 # ---------- EXPERIENCE FILTER ----------
 MIN_YEARS = 1          # skip jobs whose MAXIMUM stated experience is below this ("0-2 years" still passes)
-MAX_YEARS = 4          # skip jobs whose MINIMUM stated experience is above this (99 = no limit)
+MAX_YEARS = 3          # skip jobs whose MINIMUM stated experience is above this (99 = no limit)
+STRETCH_YEARS = 3      # jobs asking for at least this many years are marked "stretch"
 ALLOW_UNKNOWN = True   # True: still alert when the posting doesn't state years of experience
 
 # ---------- HTTP session with retries ----------
@@ -58,34 +64,39 @@ class RateLimited(Exception):
     """The site answered 429 repeatedly. Not a real failure: try again next run."""
 
 # ---------- FILTERS (regex, word-boundary aware) ----------
-ROLE_REGEX = re.compile(
-    r"software\s+(engineer|developer|development\s+engineer)|\bsde\b|\bswe\b|"
-    r"back-?end|full[\s-]?stack|\bpython\b|\bdjango\b|"
-    r"\b(ai|ml|genai|llm)\b|machine\s+learning|generative\s+ai|agentic|\brag\b|"
-    r"data\s+(analyst|engineer|scientist)|\bdatabricks\b|member\s+of\s+technical\s+staff|"
-    r"platform\s+engineer|applied\s+(scientist|engineer)|research\s+engineer|"
-    r"\bsre\b|site\s+reliability",
-    re.I,
-)
+# Java itself. "JavaScript" does not match, and "Spring" only counts with Boot/MVC/etc.
+JAVA_REGEX = re.compile(
+    r"\bjava\b(?!\s*script)|\bspring[\s-]?(?:boot|framework|mvc|cloud|data|security)\b|\bj2ee\b", re.I)
+# General titles that are Java jobs only if the description says so
+GENERAL_ROLE_REGEX = re.compile(
+    r"(?:software|sw)\s+(?:engineer|developer|dev(?:elopment)?\s+engineer)|\bsde\b|\bswe\b|"
+    r"applications?\s+(?:development\s+)?(?:engineer|developer)|"
+    r"back[\s-]?end|full[\s-]?stack|platform\s+engineer|member\s+of\s+technical\s+staff", re.I)
+# Other specialisms: skipped unless the title also names Java
+OTHER_STACK_REGEX = re.compile(
+    r"\b(?:python|django|golang|ruby|php|\.net|ai|ml|genai|llm|machine\s+learning|"
+    r"data\s+(?:analyst|engineer|scientist)|databricks|sre|site\s+reliability|devops|"
+    r"front[\s-]?end|android|ios|mobile|embedded|firmware)\b", re.I)
 EXCLUDE_REGEX = re.compile(
     r"\b(sales|account\s+executive|marketing|recruit\w*|counsel|legal|payroll|"
-    r"customer\s+success|solutions?\s+(architect|consultant))\b",
+    r"customer\s+success|solutions?\s+(architect|consultant)|"
+    r"qa|sdet|quality\s+assurance|quality\s+engineer|in\s+test|engineer,?\s+test|test\s+engineer|tester)\b",
     re.I,
 )
-# Titles that signal fresher / entry level
+# Internships and fresher programmes ("Junior" and "Entry level" are allowed)
 JUNIOR_TITLE = re.compile(
-    r"\b(intern|internship|trainee|graduate|fresher|apprentice|junior|entry[\s-]level|"
-    r"new\s+grad|campus)\b", re.I)
-# Titles that signal very senior roles (remove "sr" if you want to see "Sr." roles)
+    r"\b(intern|internship|trainee|graduate|fresher|apprentice|new\s+grad|college\s+grad|campus)\b", re.I)
+# Titles that signal roles needing much more experience
 TOO_SENIOR_TITLE = re.compile(
-    r"\b(principal|distinguished|director|vice\s+president|vp|head\s+of|fellow|"
+    r"\b(senior|principal|distinguished|director|vice\s+president|a?vp|head\s+of|fellow|"
     r"lead|manager|architect|sr)\b|"
     r"\bstaff\s+(software|engineer|data|backend|machine|ai|ml)", re.I)
 
 # NOTE: "remote" is intentionally NOT here: it matches "Remote - US", "Remote - Germany", etc.
 # Roles like "Remote - India" are still caught by "india".
 LOCATION_REGEX = re.compile(
-    r"\b(india|bengaluru|bangalore|hyderabad|pune|gurugram|gurgaon|chennai|noida|mumbai|delhi)\b",
+    r"\b(india|bengaluru|bangalore|hyderabad|pune|gurugram|gurgaon|chennai|noida|mumbai|delhi|"
+    r"kolkata|ahmedabad|kochi|coimbatore|thiruvananthapuram|trivandrum)\b",
     re.I,
 )
 MULTI_LOCATION = re.compile(r"^\d+\s+locations?$", re.I)  # Workday shows "3 Locations"
@@ -117,7 +128,36 @@ GREENHOUSE = {
     "legion": "Legion",
     "cleoindia": "Cleo",
     "superapp": "SuperApp",
-    "coursera": "Coursera",
+    "affinidi": "Affinidi",
+    "agoda": "Agoda",
+    "appen": "Appen",
+    "aqr": "AQR",
+    "arcesiumllc": "Arcesium",
+    "bloomreach": "Bloomreach",
+    "celigo": "Celigo",
+    "commvault": "Commvault",
+    "druva": "Druva",
+    "flexport": "Flexport",
+    "godaddy": "GoDaddy",
+    "hackerrank": "HackerRank",
+    "harnessinc": "Harness",
+    "inmobi": "InMobi",
+    "logicmonitor": "LogicMonitor",
+    "nasdaq": "NASDAQ",
+    "pubmatic": "PubMatic",
+    "rockstargames": "Rockstar Games",
+    "roku": "Roku",
+    "sigmoid": "Sigmoid",
+    "sumologic": "Sumo Logic",
+    "sureify": "Sureify",
+    "towerresearchcapital": "Tower Research",
+    "truecaller": "Truecaller",
+    "worldquant": "WorldQuant",
+    "yugabyte": "Yugabyte",
+    "block": "Block (Square)",
+    "doordashusa": "DoorDash",
+    "groupon": "Groupon",
+    "urbancompass": "Compass",
 }
 LEVER = {
     "cred": "CRED",
@@ -126,6 +166,11 @@ LEVER = {
     "hevodata": "Hevo Data",
     "paytm": "Paytm",
     "fampay": "FamPay",
+    "bazaarvoice": "Bazaarvoice",
+    "levelai": "Level AI",
+    "mindtickle": "MindTickle",
+    "turvo": "Turvo",
+    "eternal": "Zomato (Eternal)",
 }
 ASHBY = {
     "openai": "OpenAI",
@@ -139,6 +184,13 @@ ASHBY = {
     "harvey": "Harvey",
     "supa": "Supa",
     "overview": "Overview",
+    "atlan": "Atlan",
+    "bidgely-inc": "Bidgely",
+    "level-ai": "Level AI",
+    "lgads": "LG Ads",
+    "ocrolus": "Ocrolus",
+    "protegrity": "Protegrity",
+    "thoughtworks": "Thoughtworks",
 }
 SMARTRECRUITERS = {
     "SWIGGY": "Swiggy",
@@ -148,6 +200,11 @@ SMARTRECRUITERS = {
     "cars24": "Cars24",
     "PHONEPELIMITED": "PhonePe",
     "BoschGroup": "Bosch",
+    "aristanetworks": "Arista Networks",
+    "continental": "Continental",
+    "eurofins": "Eurofins",
+    "shipsy": "Shipsy",
+    "WesternDigital": "Western Digital",
 }
 # (Display Name, host, tenant, site_name)
 WORKDAY = [
@@ -162,12 +219,90 @@ WORKDAY = [
     ("Target", "target.wd5.myworkdayjobs.com", "target", "targetcareers"),
     ("Cisco", "cisco.wd5.myworkdayjobs.com", "cisco", "Cisco_Careers"),
     ("JioStar", "jiostar.wd102.myworkdayjobs.com", "jiostar", "JioStar"),
-    ("Sabre", "sabre.wd1.myworkdayjobs.com", "sabre", "confidential"),
+    ("Sabre", "sabre.wd1.myworkdayjobs.com", "sabre", "SabreJobs"),
     ("BlackLine", "blackline.wd108.myworkdayjobs.com", "blackline", "blacklinecareers"),
     ("Vertex", "vertexinc.wd1.myworkdayjobs.com", "vertexinc", "VertexInc"),
     ("Accenture", "accenture.wd103.myworkdayjobs.com", "accenture", "AccentureCareers"),
     ("Visa", "visa.wd5.myworkdayjobs.com", "visa", "Visa"),
     ("Morgan Stanley", "ms.wd5.myworkdayjobs.com", "ms", "private"),
+    ("Broadcom", "broadcom.wd1.myworkdayjobs.com", "broadcom", "External_Career"),
+    ("Autodesk", "autodesk.wd1.myworkdayjobs.com", "autodesk", "Ext"),
+    ("Red Hat", "redhat.wd5.myworkdayjobs.com", "redhat", "Jobs"),
+    ("Fidelity", "wd1.myworkdaysite.com", "fmr", "FidelityCareers"),
+    ("Nike", "nike.wd1.myworkdayjobs.com", "nike", "nke"),
+    ("S&P Global", "spgi.wd5.myworkdayjobs.com", "spgi", "SPGI_Careers"),
+    ("eBay", "ebay.wd5.myworkdayjobs.com", "ebay", "apply"),
+    ("Ciena", "ciena.wd5.myworkdayjobs.com", "ciena", "Careers"),
+    ("Airbus", "ag.wd3.myworkdayjobs.com", "ag", "Airbus"),
+    ("BlackBerry", "bb.wd3.myworkdayjobs.com", "bb", "BlackBerry"),
+    ("Boeing", "boeing.wd1.myworkdayjobs.com", "boeing", "EXTERNAL_CAREERS"),
+    ("BrowserStack", "browserstack.wd3.myworkdayjobs.com", "browserstack", "External"),
+    ("Cadence", "cadence.wd1.myworkdayjobs.com", "cadence", "External_Careers"),
+    ("Capital One", "capitalone.wd12.myworkdayjobs.com", "capitalone", "Capital_One"),
+    ("Citi", "citi.wd5.myworkdayjobs.com", "citi", "2"),
+    ("Cloudera", "cloudera.wd5.myworkdayjobs.com", "cloudera", "External_Career"),
+    ("CrowdStrike", "crowdstrike.wd5.myworkdayjobs.com", "crowdstrike", "crowdstrikecareers"),
+    ("DBS", "dbs.wd3.myworkdayjobs.com", "dbs", "DBS_Careers"),
+    ("Equinix", "equinix.wd1.myworkdayjobs.com", "equinix", "External"),
+    ("Expedia", "expedia.wd108.myworkdayjobs.com", "expedia", "search"),
+    ("F5", "ffive.wd5.myworkdayjobs.com", "ffive", "f5jobs"),
+    ("Fractal", "fractal.wd1.myworkdayjobs.com", "fractal", "Careers"),
+    ("Genpact", "genpact.wd108.myworkdayjobs.com", "genpact", "External_Careers"),
+    ("HPE / Juniper", "hpe.wd5.myworkdayjobs.com", "hpe", "Jobsathpe"),
+    ("KLA", "kla.wd1.myworkdayjobs.com", "kla", "Search"),
+    ("Micron", "micron.wd1.myworkdayjobs.com", "micron", "External"),
+    ("NCR", "ncr.wd1.myworkdayjobs.com", "ncr", "ext_apac"),
+    ("Palo Alto Networks", "paloaltonetworks.wd5.myworkdayjobs.com", "paloaltonetworks", "panwexternalcareers"),
+    ("Postman", "postman.wd108.myworkdayjobs.com", "postman", "careers"),
+    ("Quantiphi", "quantiphi.wd1.myworkdayjobs.com", "quantiphi", "Careers_at_Quantiphi"),
+    ("Samsung", "sec.wd3.myworkdayjobs.com", "sec", "Samsung_Careers"),
+    ("Sprinklr", "sprinklr.wd1.myworkdayjobs.com", "sprinklr", "careers"),
+    ("Unisys", "unisys.wd5.myworkdayjobs.com", "unisys", "External"),
+    ("Analog Devices", "analogdevices.wd1.myworkdayjobs.com", "analogdevices", "External"),
+    ("Applied Materials", "amat.wd1.myworkdayjobs.com", "amat", "External"),
+    ("BlackRock", "blackrock.wd1.myworkdayjobs.com", "blackrock", "BlackRock_Professional"),
+    ("Barclays", "barclays.wd3.myworkdayjobs.com", "barclays", "External_Career_Site_Barclays"),
+    ("Deutsche Bank", "db.wd3.myworkdayjobs.com", "db", "DBWebsite"),
+    ("Disney", "disney.wd5.myworkdayjobs.com", "disney", "disneycareer"),
+    ("Fiserv", "fiserv.wd5.myworkdayjobs.com", "fiserv", "EXT"),
+    ("FactSet", "factset.wd108.myworkdayjobs.com", "factset", "FactSetCareers"),
+    ("GE HealthCare", "gehc.wd5.myworkdayjobs.com", "gehc", "GEHC_ExternalSite"),
+    ("HP", "hp.wd5.myworkdayjobs.com", "hp", "ExternalCareerSite"),
+    ("athenahealth", "athenahealth.wd1.myworkdayjobs.com", "athenahealth", "External"),
+    ("Gartner", "gartner.wd5.myworkdayjobs.com", "gartner", "EXT"),
+    ("Maersk", "maersk.wd3.myworkdayjobs.com", "maersk", "Maersk_Careers"),
+    ("PwC", "pwc.wd3.myworkdayjobs.com", "pwc", "Global_Experienced_Careers"),
+    ("Philips", "philips.wd3.myworkdayjobs.com", "philips", "jobs-and-careers"),
+    ("Rakuten", "rakuten.wd1.myworkdayjobs.com", "rakuten", "RakutenInc"),
+    ("Shell", "shell.wd3.myworkdayjobs.com", "shell", "ShellCareers"),
+    ("State Street", "statestreet.wd1.myworkdayjobs.com", "statestreet", "Global"),
+    ("Thomson Reuters", "thomsonreuters.wd5.myworkdayjobs.com", "thomsonreuters", "External_Career_Site"),
+    ("Verizon", "verizon.wd12.myworkdayjobs.com", "verizon", "verizon-careers"),
+    ("Warner Bros Discovery", "warnerbros.wd5.myworkdayjobs.com", "warnerbros", "global"),
+    ("Zendesk", "zendesk.wd1.myworkdayjobs.com", "zendesk", "zendesk"),
+    ("Trimble", "trimble.wd1.myworkdayjobs.com", "trimble", "TrimbleCareers"),
+    ("Wells Fargo", "wd1.myworkdaysite.com", "wf", "WellsFargoJobs"),
+    ("NatWest", "rbs.wd3.myworkdayjobs.com", "rbs", "RBS"),
+    ("Cohesity", "cohesity.wd5.myworkdayjobs.com", "cohesity", "Cohesity_Careers"),
+    ("Zoom", "zoom.wd5.myworkdayjobs.com", "zoom", "Zoom"),
+    ("Sony", "sonyglobal.wd1.myworkdayjobs.com", "sonyglobal", "SonyGlobalCareers"),
+    ("Motorola Solutions", "motorolasolutions.wd5.myworkdayjobs.com", "motorolasolutions", "Careers"),
+    ("Equifax", "equifax.wd5.myworkdayjobs.com", "equifax", "External"),
+    ("Snap", "snapchat.wd1.myworkdayjobs.com", "snapchat", "snap"),
+]
+
+
+# (Display Name, host, site): companies on Oracle Recruiting Cloud
+ORACLE = [
+    ("Oracle", "eeho.fa.us2.oraclecloud.com", "CX_45001"),
+    ("Goldman Sachs", "hdpc.fa.us2.oraclecloud.com", "LateralHiring"),
+    ("JP Morgan", "jpmc.fa.oraclecloud.com", "CX_1001"),
+    ("Texas Instruments", "edbz.fa.us2.oraclecloud.com", "CX"),
+    ("Akamai", "fa-extu-saasfaprod1.fa.ocs.oraclecloud.com", "CX_1"),
+    ("NI", "hdjq.fa.us2.oraclecloud.com", "CX_1"),
+    ("DP World", "ehpv.fa.em2.oraclecloud.com", "CX_1"),
+    ("EXL", "fa-ewjt-saasfaprod1.fa.ocs.oraclecloud.com", "CX_2"),
+    ("Kotak Mahindra Bank", "hcbt.fa.em2.oraclecloud.com", "CX"),
 ]
 
 
@@ -202,6 +337,26 @@ def _is_optional(text: str, m) -> bool:
     return bool(_OPTIONAL_RE.search(before) or _OPTIONAL_RE.search(after))
 
 
+_TITLE_YEARS_RE = re.compile(
+    r"(\d{1,2})\s*(?:-|–|to)\s*(\d{1,2})\s*\)?\s*(?:years?|yrs?|yoe)\b|\(\s*(\d{1,2})\s*(?:-|–|to)\s*(\d{1,2})\s*\)|"
+    r"(\d{1,2})\s*\+\s*(?:years?|yrs?|yoe)\b", re.I)
+_TITLE_MONTHS_RE = re.compile(
+    r"(\d{1,2})\s*(?:months?)?\s*(?:-|–|to)\s*(\d{1,2})\s*months?\b", re.I)
+
+
+def years_in_title(title: str):
+    """(low, high) from titles like "Software Engineer (3-5 years)", or None. More reliable than
+    the description, which is often copied from another posting."""
+    m = _TITLE_MONTHS_RE.search(title)
+    if m:
+        return int(m.group(1)) // 12, -(-int(m.group(2)) // 12)
+    m = _TITLE_YEARS_RE.search(title)
+    if not m:
+        return None
+    nums = [int(g) for g in m.groups() if g]
+    return (nums[0], nums[-1]) if nums[0] <= nums[-1] <= 25 else None
+
+
 def years_required(text: str):
     """(low, high) of the first REQUIRED 'N years' mention near the word 'experience', or None.
     'Preferred' / 'nice to have' mentions are ignored."""
@@ -210,7 +365,9 @@ def years_required(text: str):
     text = _WORD_RE.sub(lambda m: str(_NUM_WORDS[m.group(1).lower()]), text)
     for m in _EXP_RE.finditer(text):
         window = text[max(0, m.start() - 100): m.end() + 100].lower()
-        if "experience" not in window and "exp." not in window:
+        # "3-4 years in SaaS" counts without the word "experience"; a single number needs it
+        is_range_in = m.group(2) and re.match(r"\s+(?:in|of|as)\b", text[m.end():])
+        if "experience" not in window and "exp." not in window and not is_range_in:
             continue
         lo = int(m.group(1))
         hi = int(m.group(2)) if m.group(2) else lo
@@ -223,16 +380,43 @@ def years_required(text: str):
 
 
 # ---------- FILTER LOGIC ----------
-def matches_filters(job: dict) -> bool:
-    title, loc = job["title"], job["location"]
-    if EXCLUDE_REGEX.search(title) or not ROLE_REGEX.search(title):
-        return False
-    if JUNIOR_TITLE.search(title) or TOO_SENIOR_TITLE.search(title):
-        return False
-    if LOCATION_REGEX.search(loc):
-        return True
-    # Workday hides the real locations behind "N Locations"; searchText=India already narrowed it
-    return job["id"].startswith("wd:") and bool(MULTI_LOCATION.match(loc.strip()))
+def title_skip_reason(job: dict):
+    """Why the title/location rules drop this job, or None if it passes."""
+    title, loc = job["title"].replace("_", " "), job["location"]
+    # Workday sometimes lists "3 Locations" or nothing: check_job reads the real ones later
+    hidden_loc = job["id"].startswith("wd:") and (loc == "Unknown" or MULTI_LOCATION.match(loc.strip()))
+    if not LOCATION_REGEX.search(loc) and not hidden_loc:
+        return "not in India"
+    if EXCLUDE_REGEX.search(title):
+        return "other profession or QA"
+    if JUNIOR_TITLE.search(title):
+        return "internship/fresher title"
+    if TOO_SENIOR_TITLE.search(title):
+        return "senior title"
+    if JAVA_REGEX.search(title):
+        return None
+    if OTHER_STACK_REGEX.search(title):
+        return "other specialism"
+    if not GENERAL_ROLE_REGEX.search(title):
+        return "not a software role"
+    return None
+
+
+def java_match(title: str, desc: str):
+    """What made this a Java job (shown in the alert), or None to skip it.
+
+    This is the rule to tune. Right now ONE mention of Java anywhere in the description is
+    enough, so "Java, Python or Go" counts. Stricter: require two mentions, or drop jobs where
+    Java only appears in a list of alternatives. Stricter means fewer wrong alerts but more
+    missed jobs.
+    """
+    m = JAVA_REGEX.search(title)
+    if m:
+        return f"{m.group(0)} in title"
+    m = JAVA_REGEX.search(desc or "")
+    if m:
+        return f"{m.group(0)} in description"
+    return None
 
 
 def fetch_description(job: dict) -> str:
@@ -249,23 +433,40 @@ def fetch_description(job: dict) -> str:
         r.raise_for_status()
         sections = (r.json().get("jobAd") or {}).get("sections") or {}
         return to_text(" ".join((s or {}).get("text", "") for s in sections.values()))
+    if m[0] == "oc":
+        r = session.get(f"https://{m[1]}/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails"
+                        f"?expand=all&onlyData=true&finder=ById;Id=%22{m[3]}%22,siteNumber={m[2]}", timeout=30)
+        r.raise_for_status()
+        d = (r.json().get("items") or [{}])[0]
+        return to_text(" ".join(d.get(k) or "" for k in (
+            "ExternalDescriptionStr", "ExternalResponsibilitiesStr", "ExternalQualificationsStr")))
     if m[0] == "wd":
         r = wd_session.get(f"https://{m[1]}/wday/cxs/{m[2]}/{m[3]}{m[4]}", timeout=25)
         r.raise_for_status()
-        return to_text((r.json().get("jobPostingInfo") or {}).get("jobDescription"))
+        info = r.json().get("jobPostingInfo") or {}
+        locs = [l for l in [info.get("location"), *(info.get("additionalLocations") or [])] if l]
+        indian = [l for l in locs if LOCATION_REGEX.search(l)]
+        if (info.get("country") or {}).get("descriptor") == "India":
+            indian = indian or locs or ["India"]
+        job["in_india"] = bool(indian)
+        if indian:
+            job["location"] = ", ".join(indian)
+        return to_text(info.get("jobDescription"))
     return ""
 
 
-def check_experience(job: dict):
-    """Returns (status, label). status: 'ok' | 'skip' | 'retry'."""
+def check_job(job: dict):
+    """Reads the description and applies the Java and experience rules.
+    Returns (status, label). status: 'ok' | 'skip' | 'retry' | 'defer'.
+    The label is the experience text for 'ok' and the reason for 'skip'."""
     desc = job.get("desc")
     if desc is None:
         try:
-            desc = fetch_description(job)
+            desc = job["desc"] = fetch_description(job)
         except requests.HTTPError as e:
             code = e.response.status_code if e.response is not None else None
             if code in (404, 410):  # posting was closed/removed, don't retry
-                return "skip", ""
+                return "skip", "posting closed"
             if code == 429:  # rate-limited: not the job's fault, so don't count it as a retry
                 return "defer", ""
             print(f"::warning::description fetch failed for {job['company']} - {job['title']}: HTTP {code}")
@@ -276,13 +477,21 @@ def check_experience(job: dict):
             print(f"::warning::description fetch failed for {job['company']} - {job['title']}: "
                   f"{type(e).__name__}")
             return "retry", ""  # leave unseen, try again next run (up to MAX_RETRIES)
-    rng = years_required(desc)
+    if job.get("in_india") is False:
+        return "skip", "not in India"
+    title = job["title"].replace("_", " ")  # some companies write "Dev_Java_2 to 4yrs"
+    match = java_match(title, desc)
+    if match is None:
+        return "skip", "no Java in description"
+    job["match"] = match
+    rng = years_in_title(title) or years_required(desc)
     if rng is None:
-        return ("ok", "not specified") if ALLOW_UNKNOWN else ("skip", "")
+        return ("ok", "not specified") if ALLOW_UNKNOWN else ("skip", "years not specified")
     lo, hi = rng
-    if lo > MAX_YEARS or hi < MIN_YEARS:
-        return "skip", ""
-    return "ok", (f"{lo}-{hi} years" if hi != lo else f"{lo}+ years")
+    label = f"{lo}-{hi} years" if hi != lo else f"{lo}+ years"
+    if lo > MAX_YEARS or (hi < MIN_YEARS and hi != lo):  # "0+ years" is open-ended, so it passes
+        return "skip", f"asks for {label}"
+    return "ok", label + (" (stretch)" if lo >= STRETCH_YEARS else "")
 
 
 # ---------- FETCHERS ----------
@@ -302,7 +511,7 @@ def fetch_greenhouse(slug, name):
         "title": j.get("title") or "",
         "location": (j.get("location") or {}).get("name") or "Unknown",
         "url": j.get("absolute_url") or "",
-        "date": (j.get("updated_at") or "")[:10],
+        "date": (j.get("first_published") or j.get("updated_at") or "")[:10],
         "meta": ("gh", slug, j["id"]),
     } for j in r.json().get("jobs", [])]
 
@@ -378,29 +587,73 @@ def fetch_smartrecruiters(slug, name):
     return out
 
 
+def workday_post(name, url, body):
+    """One gentle Workday request: a pause first, and one bounded retry if it says 429."""
+    for attempt in range(2):
+        time.sleep(WORKDAY_DELAY)
+        r = wd_session.post(url, json=body, timeout=25)
+        if r.status_code != 429:
+            r.raise_for_status()
+            return r.json()
+        if attempt == 0:
+            try:
+                wait = int(r.headers.get("Retry-After", ""))
+            except ValueError:
+                wait = 20
+            time.sleep(min(wait, 30))
+    raise RateLimited(f"{name}: Workday answered 429")
+
+
+def workday_india_filter(facets):
+    """The site's own filter for India: the country if it offers one, else all Indian offices.
+    Returns {parameter: [ids]}, or {} if this site has no usable location filter."""
+    country, offices = {}, {}
+
+    def walk(items, param):
+        for x in items or []:
+            param_here = x.get("facetParameter") or param
+            name = x.get("descriptor") or ""
+            if x.get("id") and "location" in str(param_here).lower():
+                if name == "India":
+                    country.setdefault(param_here, []).append(x["id"])
+                elif LOCATION_REGEX.search(name):
+                    offices.setdefault(param_here, []).append(x["id"])
+            walk(x.get("values"), param_here)
+
+    walk(facets, None)
+    for found in (country, offices):
+        if found:
+            param = max(found, key=lambda k: len(found[k]))
+            return {param: found[param]}
+    return {}
+
+
+def posted_days(text: str):
+    """Workday's "Posted Today" / "Posted 3 Days Ago" / "Posted 30+ Days Ago" as a number."""
+    t = (text or "").lower()
+    if "today" in t:
+        return 0
+    if "yesterday" in t:
+        return 1
+    m = re.search(r"(\d+)\+?\s+days?", t)
+    return int(m.group(1)) if m else None
+
+
 def fetch_workday(name, host, tenant, site):
+    """Newest India jobs first, stopping once a whole page is older than WORKDAY_FRESH_DAYS."""
     url = f"https://{host}/wday/cxs/{tenant}/{site}/jobs"
-    out, offset, total = [], 0, None
-    while offset < WORKDAY_MAX_JOBS:
-        r = None
-        for attempt in range(2):
-            time.sleep(WORKDAY_DELAY)  # be gentle: Workday rate-limits shared GitHub IPs
-            r = wd_session.post(url, json={"appliedFacets": {}, "limit": 20, "offset": offset,
-                                           "searchText": "India"}, timeout=25)
-            if r.status_code != 429:
+    body = {"appliedFacets": {}, "limit": 20, "offset": 0, "searchText": ""}
+    body["appliedFacets"] = workday_india_filter(workday_post(name, url, body).get("facets"))
+    if not body["appliedFacets"]:
+        body["searchText"] = "India"  # no location filter on this site: plain search instead
+    out, total = [], None
+    while body["offset"] < WORKDAY_MAX_JOBS:
+        try:
+            data = workday_post(name, url, body)
+        except RateLimited:
+            if out:  # keep what we already read
                 break
-            if attempt == 0:  # one bounded wait, then try once more
-                try:
-                    wait = int(r.headers.get("Retry-After", ""))
-                except ValueError:
-                    wait = 20
-                time.sleep(min(wait, 30))
-        if r.status_code == 429:
-            if out:  # keep what we already read; the rest is picked up on a later run
-                break
-            raise RateLimited(f"{name}: Workday answered 429")
-        r.raise_for_status()
-        data = r.json()
+            raise
         postings = data.get("jobPostings", [])
         if total is None:  # Workday only reports "total" reliably on the first page
             total = data.get("total", 0)
@@ -415,8 +668,84 @@ def fetch_workday(name, host, tenant, site):
                 "date": j.get("postedOn") or "",
                 "meta": ("wd", host, tenant, site, path),
             })
-        offset += 20
-        if not postings or offset >= total:
+        body["offset"] += 20
+        ages = [posted_days(j.get("postedOn")) for j in postings]
+        all_old = all(a is not None and a > WORKDAY_FRESH_DAYS for a in ages)
+        if not postings or body["offset"] >= total or (all_old and body["appliedFacets"]):
+            break
+    return out
+
+
+def fetch_oracle(name, host, site):
+    """Newest India jobs from a company on Oracle Recruiting Cloud."""
+    base = f"https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitions"
+
+    def search(extra):
+        r = session.get(f"{base}?onlyData=true&expand=requisitionList.secondaryLocations&finder=findReqs;"
+                        f"siteNumber={site},facetsList=LOCATIONS,{extra},sortBy=POSTING_DATES_DESC", timeout=30)
+        r.raise_for_status()
+        return r.json()["items"][0]
+
+    india = [x["Id"] for x in search("limit=1").get("locationsFacet") or [] if x.get("Name") == "India"]
+    out = []
+    while india and len(out) < ORACLE_MAX_JOBS:
+        page = search(f"limit=25,offset={len(out)},selectedLocationsFacet={india[0]}")
+        jobs = page.get("requisitionList") or []
+        for j in jobs:
+            locs = [j.get("PrimaryLocation")] + [x.get("Name") for x in j.get("secondaryLocations") or []]
+            locs = [l for l in locs if l]
+            out.append({
+                "id": f"oc:{host}:{j['Id']}",
+                "company": name,
+                "title": j.get("Title") or "",
+                "location": ", ".join([l for l in locs if LOCATION_REGEX.search(l)] or locs) or "Unknown",
+                "url": f"https://{host}/hcmUI/CandidateExperience/en/sites/{site}/job/{j['Id']}",
+                "date": j.get("PostedDate") or "",
+                "meta": ("oc", host, site, j["Id"]),
+            })
+        if len(jobs) < 25 or len(out) >= page.get("TotalJobsCount", 0):
+            break
+    return out
+
+
+def fetch_amazon():
+    """Fetches India software/data/ML roles from Amazon's public search JSON API."""
+    out, offset = [], 0
+    while offset < 400:
+        r = session.get(
+            "https://www.amazon.jobs/en/search.json",
+            params={
+                "country": "IND",
+                "category[]": ["software-development", "data-science", "machine-learning-science"],
+                "result_limit": 100,
+                "offset": offset,
+                "sort": "recent",
+            },
+            timeout=25,
+        )
+        r.raise_for_status()
+        jobs = r.json().get("jobs", [])
+        if not jobs:
+            break
+        for j in jobs:
+            jid = j.get("id_icims") or j.get("id")
+            desc = " ".join([
+                to_text(j.get("basic_qualifications")),
+                to_text(j.get("description")),
+                to_text(j.get("preferred_qualifications")),
+            ])
+            loc = j.get("normalized_location") or j.get("location") or "India"
+            out.append({
+                "id": f"amz:{jid}",
+                "company": "Amazon",
+                "title": j.get("title") or "",
+                "location": loc,
+                "url": f"https://www.amazon.jobs{j.get('job_path', '')}",
+                "date": " ".join((j.get("posted_date") or "").split()),
+                "desc": desc,
+            })
+        offset += 100
+        if len(jobs) < 100:
             break
     return out
 
@@ -461,10 +790,11 @@ def format_job(job: dict) -> str:
 
 
 def group_pending(pending: list) -> list:
-    """Same role listed once per city -> one alert with all locations."""
+    """Same role listed once per city -> one alert with all locations. Jobs that share a title but
+    have different descriptions are different jobs and stay separate."""
     groups = {}
     for j in pending:
-        key = (j["company"], j["title"].strip().lower())
+        key = (j["company"], j["title"].strip().lower(), j.get("desc", "").strip())
         g = groups.setdefault(key, {**j, "ids": [], "locations": []})
         g["ids"].append(j["id"])
         if j["location"] not in g["locations"]:
@@ -516,10 +846,13 @@ def build_sources() -> list:
           for k, n in ASHBY.items()]
     s += [{"fn": fetch_smartrecruiters, "args": (k, n), "label": f"sr/{k}", "prefix": f"sr:{k}:"}
           for k, n in SMARTRECRUITERS.items()]
-    # "wd2/" (not "wd/"): Workday now reads up to 200 postings instead of 40, so each company is
-    # silently re-baselined once instead of flooding you with alerts for older postings.
     s += [{"fn": fetch_workday, "args": cfg, "label": f"wd2/{cfg[0]}", "prefix": f"wd:{cfg[2]}:"}
           for cfg in WORKDAY]
+    s += [{"fn": fetch_oracle, "args": cfg, "label": f"oc/{cfg[0]}", "prefix": f"oc:{cfg[1]}:"}
+          for cfg in ORACLE]
+    s += [
+        {"fn": fetch_amazon, "args": (), "label": "custom/amazon", "prefix": "amz:"},
+    ]
     return s
 
 
@@ -546,7 +879,58 @@ def run_workday_batch(batch: list, deadline: float) -> list:
     return results
 
 
+def dry_run_source(src):
+    """Reads one company and decides on every job. Returns (jobs, error)."""
+    src, jobs, err = run_source(src)
+    for j in jobs or []:
+        reason = title_skip_reason(j)
+        j["status"], j["exp"] = ("skip", reason) if reason else check_job(j)
+    return src, jobs, err
+
+
+def dry_run():
+    """Checks every company once and prints what would match among the newest open jobs.
+    Sends nothing and does not touch seen_jobs.json. All decisions go to DRY_RUN_FILE."""
+    sources = build_sources()
+    workday = [s for s in sources if s["label"].startswith("wd2/")]
+    others = [s for s in sources if not s["label"].startswith("wd2/")]
+    with ThreadPoolExecutor(8) as ex, ThreadPoolExecutor(5) as wd_ex:
+        futures = [ex.submit(dry_run_source, s) for s in others]
+        futures += [wd_ex.submit(dry_run_source, s) for s in workday]
+        results = [f.result() for f in futures]
+
+    decisions, reasons, matched = [], {}, []
+    for src, jobs, err in results:
+        if err is not None:
+            print(f"FAILED  {src['label']}: {type(err).__name__}: {str(err)[:160]}")
+            continue
+        for j in jobs:
+            if j["status"] == "ok":
+                matched.append(j)
+            else:
+                reason = j["exp"] or f"description not readable ({j['status']})"
+                reasons[reason] = reasons.get(reason, 0) + 1
+            decisions.append({"company": j["company"], "title": j["title"], "location": j["location"],
+                              "status": j["status"], "reason": j["exp"], "match": j.get("match", ""),
+                              "date": j["date"], "url": j["url"]})
+        in_india = sum(j["exp"] != "not in India" for j in jobs)
+        print(f"ok      {src['label']}: {len(jobs)} jobs read, {in_india} in India")
+
+    alerts = group_pending(matched)
+    print(f"\n===== {len(alerts)} matching jobs =====\n")
+    for a in alerts:
+        print(f"{a['company']} | {a['title']} | {', '.join(a['locations'][:3])} | {a['exp']} | "
+              f"{a['match']} | {a['date']}\n    {a['url']}")
+    print("\n===== skipped =====")
+    for reason, n in sorted(reasons.items(), key=lambda x: -x[1]):
+        print(f"{n:6}  {reason}")
+    with open(DRY_RUN_FILE, "w", encoding="utf-8") as f:
+        json.dump(decisions, f, indent=1, ensure_ascii=False)
+
+
 def main():
+    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
+        raise SystemExit("Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID, or test with --dry-run")
     start = time.monotonic()
     today = date.today()
     today_s = today.isoformat()
@@ -560,7 +944,9 @@ def main():
     # Workday is slow and rate-limited: one thread, a few companies per run (least recently
     # fetched first). Everything else is fetched in parallel.
     wd_all = [s for s in sources if s["label"].startswith("wd2/")]
-    others = [s for s in sources if not s["label"].startswith("wd2/")]
+    sr_cutoff = (datetime.now(timezone.utc) - timedelta(minutes=SMARTRECRUITERS_MINUTES)).isoformat()
+    others = [s for s in sources if not s["label"].startswith("wd2/")
+              and not (s["label"].startswith("sr/") and last_fetched.get(s["label"], "") > sr_cutoff)]
     wd_batch = sorted(wd_all, key=lambda s: last_fetched.get(s["label"], ""))[:WORKDAY_PER_RUN]
     with ThreadPoolExecutor(max_workers=7) as ex:
         wd_future = ex.submit(run_workday_batch, wd_batch, start + WORKDAY_BUDGET_SECONDS)
@@ -583,7 +969,7 @@ def main():
             continue
         fail_counts[label] = 0
         ok_labels.add(label)
-        if label.startswith("wd2/"):
+        if label.startswith(("wd2/", "sr/")):
             last_fetched[label] = datetime.now(timezone.utc).isoformat()
 
         for j in jobs:  # refresh "last seen" so active postings are never pruned
@@ -600,8 +986,11 @@ def main():
         baselined.add(label)
 
         for j in new:
-            if not matches_filters(j):
+            if title_skip_reason(j):
                 seen[j["id"]] = today_s
+                continue
+            if j["id"].startswith("wd:") and (posted_days(j["date"]) or 0) > WORKDAY_FRESH_DAYS:
+                seen[j["id"]] = today_s  # an old posting that only now moved into view
                 continue
             # Enough alerts are already queued for this run: leave the rest unseen for next run
             if len(pending) >= MAX_ALERTS_PER_RUN:
@@ -615,13 +1004,12 @@ def main():
                 if time.monotonic() - start > RUN_BUDGET_SECONDS:
                     continue  # out of time: leave unseen, picked up next run
                 desc_fetches += 1
-            status, exp = check_experience(j)
+            status, exp = check_job(j)
             if status == "skip":
                 seen[j["id"]] = today_s
                 retries.pop(j["id"], None)
             elif status == "ok":
                 j["exp"] = exp
-                j["match"] = ROLE_REGEX.search(j["title"]).group(0).strip().lower()
                 pending.append(j)  # marked seen only after the alert is sent
             elif status == "defer":  # rate-limited: leave unseen, no retry penalty
                 if host:
@@ -684,4 +1072,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if "--dry-run" in sys.argv[1:]:
+        sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)  # Windows consoles
+        dry_run()
+    else:
+        main()
