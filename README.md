@@ -1,4 +1,4 @@
-# Java job alerts (India)
+# Company Alerts 
 
 Checks company job boards directly and sends new Java jobs to Telegram.
 
@@ -36,7 +36,7 @@ Everything is near the top of `monitor.py`:
 | `MIN_YEARS`, `MAX_YEARS`, `STRETCH_YEARS` | Your experience range |
 | `java_match` | Decides whether a job counts as a Java job |
 | `TOO_SENIOR_TITLE`, `JUNIOR_TITLE`, `OTHER_STACK_REGEX` | Titles to skip |
-| `GREENHOUSE`, `LEVER`, `ASHBY`, `SMARTRECRUITERS`, `WORKDAY`, `ORACLE` | The companies |
+| `GREENHOUSE`, `LEVER`, `ASHBY`, `SMARTRECRUITERS`, `WORKDAY`, `ORACLE`, `EIGHTFOLD`, `PHENOM`, `JOB_FEEDS`, `KEKA`, `KULA`, `RIPPLEHIRE` | The companies |
 
 To add a company, open its careers page and look at the address of a job:
 
@@ -46,6 +46,8 @@ To add a company, open its careers page and look at the address of a job:
 | `jobs.lever.co/<name>` | the same, to `LEVER` |
 | `jobs.ashbyhq.com/<name>` | the same, to `ASHBY` |
 | `jobs.smartrecruiters.com/<name>` | the same, to `SMARTRECRUITERS` |
+| `careers.kula.ai/<name>` | the same, to `KULA` |
+| `<name>.keka.com/careers` | a line in `KEKA`; the account number is in the page's source, after `/ats/documents/` |
 | `<tenant>.wd5.myworkdayjobs.com/<site>` | `("Display Name", "<tenant>.wd5.myworkdayjobs.com", "<tenant>", "<site>"),` to `WORKDAY` |
 | `<host>.oraclecloud.com/.../sites/<site>` | `("Display Name", "<host>.oraclecloud.com", "<site>"),` to `ORACLE` |
 

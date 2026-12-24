@@ -1,31 +1,92 @@
 # Companies
 
-207 companies are checked for Java jobs in India.
+## Checked every 15 minutes (145)
 
-## Checked
+ADP, ServiceNow and Uber are checked every 30 to 60 minutes.
 
-**Greenhouse (55):** Affinidi, Agoda, Airbnb, Anthropic, Appen, AQR, Arcesium, Block (Square), Bloomreach, Celigo, Cleo, Coinbase, Commvault, Compass, Coupang, Databricks, Datadog, DoorDash, Druva, Elastic, Ethos, Figma, Flexport, GitLab, GoDaddy, Groupon, Groww, HackerRank, Harness, InMobi, Legion, LogicMonitor, MongoDB, NASDAQ, New Relic, Observe.AI, Okta, PubMatic, Razorpay, Rockstar Games, Roku, Rubrik, Samsara, Scale AI, Sigmoid, Stripe, Sumo Logic, SuperApp, Sureify, Tower Research, Truecaller, Twilio, WorldQuant, Yugabyte, Zscaler
+| | |
+|---|---|
+| **A** | Acko, ADP, Affinidi, Agoda, AiPrise, Airbnb, Akamai, Amazon, Amdocs, American Express, Anthropic, Appen, Apple, AQR, Arcesium, Arista Networks, Atlan, Axis Bank |
+| **B** | Bazaarvoice, Bidgely, Block (Square), Bloomreach, BNY Mellon, Bosch |
+| **C** | Cars24, Cashfree, Celigo, Cleo, Cloudflare, Coinbase, Commvault, Compass, Composio, Continental, Coupang, CRED, Cure.fit |
+| **D** | Databricks, Datadog, D. E. Shaw, Deutsche Bank, DigitalOcean, DoorDash, DP World, Dropbox, Druva |
+| **E** | eBay, Elastic, ElevenLabs, Emerson, EPAM, Ethos, Eurofins, EXL, Experian |
+| **F** | FamPay, Figma, Flexport, Freecharge, Freshworks (also Freshdesk) |
+| **G** | GitLab, GoDaddy, Goldman Sachs, Grab, Groupon, Groww |
+| **H** | HackerRank, Harness, Harvey, HDFC Bank, Hevo Data, Honeywell, HSBC |
+| **I** | Icertis, IndiaMART, Infor, InMobi |
+| **J** | Jio, JP Morgan, Jupiter |
+| **K** | Kognitos, Kotak Mahindra Bank |
+| **L** | LambdaTest, Legion, Level AI, LG Ads (also Alphonso), LogicMonitor, Loop Health |
+| **M** | Mastercard, Meesho, MindTickle, MongoDB, Morgan Stanley |
+| **N** | Nagarro, NASDAQ, New Relic, NI, Nike, Notion |
+| **O** | Observe.AI, Ocrolus, Okta (also Auth0), OpenAI, OpenText, Oracle (also Cerner), Overview |
+| **P** | PayPal, Paytm, PhonePe, Protegrity, PubMatic |
+| **R** | Razorpay, Rockstar Games, Roku, Rubrik |
+| **S** | Salesforce (also Slack), Samsara, Sarvam AI, Scale AI, ServiceNow, ShareChat, Sigmoid, Snowflake, Stripe, Sumo Logic, Supa, SuperApp, Sureify, Swiggy |
+| **T** | Tekion, Texas Instruments, Thoughtworks, Tower Research, Truecaller, Turvo, Twilio |
+| **U** | Uber |
+| **W** | Wells Fargo, Western Digital, WorldQuant |
+| **Y** | Yugabyte |
+| **Z** | Zensar, Zeta, Zscaler, Zuddl |
 
-**Lever (11):** Bazaarvoice, CRED, FamPay, Hevo Data, Level AI, Meesho, MindTickle, Paytm, Turvo, Zeta, Zomato (Eternal)
+## Checked, but jobs can be missed (60)
 
-**Ashby (18):** AiPrise, Atlan, Bidgely, Composio, ElevenLabs, Harvey, Kognitos, Level AI, LG Ads, Notion, Ocrolus, OpenAI, Overview, Protegrity, Sarvam AI, Snowflake, Supa, Thoughtworks
+They use Workday, which often blocks the bot. Set up job alerts on their own sites too.
 
-**SmartRecruiters (14):** Arista Networks, Bosch, Cars24, Continental, Eurofins, Experian, Freshworks, Grab, Nagarro, PhonePe, Shipsy, Swiggy, Unacademy, Western Digital
+| | |
+|---|---|
+| **A** | Adobe, Amgen, Analog Devices, Applied Materials, athenahealth, Autodesk, Avalara |
+| **B** | Bank of America, BlackLine, BlackRock, Broadcom (also VMware), BrowserStack |
+| **C** | Cadence, Capital One, Ciena, Cisco (also AppDynamics), Citi, Cloudera, Cohesity (also Veritas), CrowdStrike |
+| **D** | DBS, Disney |
+| **E** | Equifax, Equinix, Expedia |
+| **F** | F5, Fidelity |
+| **G** | Gartner |
+| **H** | HP, HPE / Juniper |
+| **I** | Intel |
+| **J** | JioStar (also Hotstar) |
+| **K** | KLA |
+| **M** | Maersk, Micron, Motorola Solutions |
+| **N** | NatWest, NVIDIA |
+| **P** | Palo Alto Networks (also CyberArk), Postman |
+| **R** | Rakuten, Red Hat |
+| **S** | Sabre, Samsung, Shell, Snap, Sony, Sprinklr, SUSE, Synchrony |
+| **T** | Target, Thomson Reuters |
+| **V** | Verizon, Vertex, Visa |
+| **W** | Walmart, Warner Bros Discovery, Workday |
+| **Z** | Zendesk, Zoom |
 
-**Workday (97):** Accenture, Adobe, Airbus, Amgen, Analog Devices, Applied Materials, athenahealth, Autodesk, Avalara, Bank of America, Barclays, Bentley Systems, BlackBerry, BlackLine, BlackRock, Boeing, Broadcom, BrowserStack, Cadence, Capital One, Ciena, Cisco, Citi, Cloudera, Cohesity, Comcast, CrowdStrike, DBS, Deutsche Bank, Disney, eBay, Equifax, Equinix, Evernorth (Cigna), Expedia, F5, FactSet, Fidelity, Finastra, Fiserv, Fractal, Gartner, GE HealthCare, Genpact, HP, HPE / Juniper, Intel, Invesco, JioStar, KLA, Maersk, Mastercard, Medtronic, Micron, ModMed, Morgan Stanley, Motorola Solutions, MSD, NatWest, NCR, Nike, NVIDIA, Palo Alto Networks, PayPal, Philips, Postman, PTC, PwC, Quantiphi, Rakuten, Red Hat, S&P Global, Sabre, Salesforce, Samsung, Sanofi, Shell, Snap, Sony, Sprinklr, State Street, SUSE, Synchrony, Synechron, Target, Thomson Reuters, Trimble, Unisys, Verizon, Vertex, Visa, Walmart, Warner Bros Discovery, Wells Fargo, Workday, Zendesk, Zoom
+## Not checked (242)
 
-**Oracle (12):** Akamai, DP World, Emerson, EXL, Goldman Sachs, Icertis, JP Morgan, Kotak Mahindra Bank, NI, Oracle, Texas Instruments, Zensar
+The bot can't read these. Check them yourself.
 
-**Own site (1):** Amazon
-
-Covered through their parent company: AppDynamics (Cisco), Slack (Salesforce), Auth0 (Okta), Hotstar (JioStar), Juniper (HPE), Alphonso (LG Ads), CyberArk (Palo Alto Networks), Veritas (Cohesity), VMware (Broadcom), Freshdesk (Freshworks). JP Morgan's site showed a maintenance page when last tested, so it may not work yet.
-
-## Not checked
-
-No readable job board with India jobs was found for these on 25 December 2026. Use their own job alerts, LinkedIn or Naukri.
-
-**From your list (62):** Apple, Arm, Atlassian, Aviso, BigBasket, BlackBuck, Booking, Box8, ByteDance, Citrix, Codenation, Confluent, Cure.fit, DE Shaw, Directi, Dream11, Dunzo, Flipkart, GitHub, Gojek, Google, HashedIn, Hasura, HealthifyMe, Indeed, Instabase, Intuit, Jio, LinkedIn, MakeMyTrip, MathWorks, Mentor Graphics, Meta, Microsoft, MotorQ, MyGate, Nutanix, Ola, OYO, Practo, Quadeye, Qualcomm, Qubole, Rippling, SanDisk, SAP Labs, ServiceNow, ShareChat, Shopify, smallcase, Spotify, Stack Overflow, Uber, Udaan, upGrad, Vizury, Whatfix, Wissen, Yelp, Zalando, Zepto, Zoho
-
-**From moreThanFAANGM (305):** 1 mg, 314e Corporation, 3i Infotech, 4i Apps, 5ire, [24]7.ai, Able, Abstract, Accolite software, Accord software, Accredible, Acko, Activision Blizzard, Agile Solutions, Agnikul Cosmos, Airbase, Airtel x labs, Ajio, Alibaba Group, Alpha-grep, Alstom, Amadeus labs, Amagi, AMD, Amdocs, American express, Amway, Angelone, Ansys, Apna, Appfolio, AppInventiv, Aptiv, Aryaka networks, ASML, Asteria Aerospace Ltd, Automatic Data Processing, Auzmor, Avail finance, Avaya, Axis Bank, Bain & Co, bankbazaar, BARC India, BCG, Bellatrix Aerospace, Benchmark, Better, BharatPe, Billdesk, bitdefender, bitly, Blinkit, Bloomberg LP, BlueJeans, blueorigin, Bluestacks, BMC software, BNY Mellon, Booking.com, Bottemline Technologies, Bounce, Box, Brahmastra Aerospace, BukuWarung, Capillary, CarDekho, Careem, CarWale, Cashfree, Cerner, Chargebee, Checkout.com, Chronus, Cimpress, Citadel, Citadel Securities, Classplus, ClearGlass, Cleartrip, cloudflare, Codenation innovation labs, CodeParva Technologies Pvt Ltd, CodingNinjas, Cognizant, CoinDCX, Coinswitch kuber, Contra, Coursera, Cradlepoint, Credit Suisse, Crestron, CSS Corp, Cvent, D. E. Shaw & Co., DailyHunt, Dashlane, DealShare, Delhivery, Dell, Dhruva Space, Dialpad, digit, digitalocean, Discord, dolby, doximity, DRDO, droom, Dropbox, Dukaan, duo, DuPont, dynatrace, EA Games, Enfussion, Envestnet Yoodlee, Epam, Epic Games, Ericsson, EY, EyeROV, Fico, fincover, FireEye inc, Fischer Jordan, FlyFin, Frappe Technologies, FreeCharge, Fujitsu, Furlenco, fyle, Garuda Aerospace private Ltd, GE, GeeksForGeeks, GeekyAnts, Ghost, Glass Door, Global Logic, Go Pro, GoDigit, Godrej Aerospace, GoodSpace, Grafana, Gravitont Rading, Grofers, Groq, Hackerearth, Hashnode, HCL Tech, HDFC Bank, HealthAsyst, HERE, Hexagone, Honeywell, HSBC Bank, Hub Spot, Huggingface, IAC, IBM, IdeaForge, IHS Markit, Impact Analytics, India Mart, Infor, Informatica, Infospoke, Innovaccer, Intellika, IP Infusion, iQuanti, ISRO, Jaguar, Jar, JM Financial, Jumbotail, Jupiter money, Juspay, Kantar, Kaustubh Natuskar, Kesari bharat, Keyence, Keyvalue, Khatabook, khoros, Koch, Lam Research, LambdaTest, Land rover, Leap Finance, Lenovo, Lenskart, Licious, Liebherr, LogicFruit, Lowe's companies, inc, Magicpin, Maq Software, Mastery, McKinsey, Media.net, Memory, MobiKwik, Molbio Diagnostics, Mount talent, MPL, MTX, Multiverse Software, Myntra, navi, NetApp, Netcracker, Netflix, Netmeds, Ninjacart, Nokia, nurture.farm, Nykaa, Obvious, Olx, OneCard, Oneplus, OpenText, Optum, Optym, Park+, PayU, Pazo, PeopleStrong, persistent systems, PharmEasy, Planful, Playment, Polygon Technology, priceline, Principal, Privado.ai, Prodapt, Providence Healthcare, Proximity Labs, Publicis Sapient, QuickSell, Quora, Ramp, Reelo, Reprise, Rivigo, Rocket Companies, Saavan, SalaryBox, SAP, Schneider Electric, SearchApi, SendinBlue, SerpApi, Shaadi.com, Shiprocket, Shopee, Siemens, Siemens Healthineers, SkillVertex, Skyroot Aerospace, Sling Media, Smith Detection, Spinny, Squadstack, Synopsys, TATA Advanced Sysytems Ltd, TATA nexarc, TE Connectivity, TEK Systems, Tekion corp, Tencent, Teradata, Tesla, TestingBot, ThoughtSpot, Topcoder, Toptal, Treebo Hotels, TSMC, Twitter, Ubisoft, UKG, Ultimate Kronos Group, Unicommerce, Upstox, Upwork, Urban company, Valuefy, Viasat, Vicara, Vmware, Vogo, Wooqer, Xiaomi, Xicom Technologies, Yahoo, YeasiTech, yellow.ai, Yulu Bikes, zerodha, ZivaMe, ZoomCar, ZS
-
-**From jobsguru.toolsguruji.com (62, some also in the lists above):** ADP, Align Technology, AMD, Amdocs, BNP Paribas, Byju's, Capgemini, Chargebee, CitiusTech, Coforge, Cognizant, Costco, Cybage, Cyient, Dassault Systemes, Dell Technologies, Deloitte, Eli Lilly, EPAM Systems, eQ Technologic, EY, Fanatics, Franklin Templeton, Globant, HCLTech, Helpshift, Hexagon, HSBC, Infosys, KPIT, KPMG, L&T Technology Services, LPL Financial, Mattel, McKinsey, Nielsen, Nomura, NTT DATA, OpenText, Optum, PayU, Pegasystems, Persistent Systems, PolicyBazaar, Providence, Quick Heal, Ramco Systems, RealPage, SAP, Siemens, Swiss Re, Tata Elxsi, TCS, Tech Mahindra, Tietoevry, UBS, ValueLabs, Virtusa, Wipro, Xoriant, YASH Technologies, Zerodha
+| | |
+|---|---|
+| **0–9** | [24]7.ai, 314e Corporation, 3i Infotech, 4i Apps |
+| **A** | Able, Abstract, Accord Software, Accredible, Airtel X Labs, Ajio, Alibaba Group, AlphaGrep, Alstom, Amadeus Labs, Amagi, AMD, Amway, Angel One, Apna, AppFolio, AppInventiv, Aptiv, Arm, Aryaka, ASML, Asteria Aerospace, Atlassian, Aviso |
+| **B** | Bain & Co, BankBazaar, BARC India, BCG, BharatPe, BigBasket, BillDesk, Bitly, Blinkit, Bloomberg, Blue Origin, BlueStacks, Booking.com, Bottomline Technologies, Box, Box8 |
+| **C** | Capgemini, Capillary, CarDekho, Careem, CarWale, Chargebee, Checkout.com, Cleartrip, CodeParva Technologies, Coding Ninjas, Coforge, Cognizant, CoinDCX, CoinSwitch, Contra, Costco, Coursera, Crestron, Cvent, Cybage, Cyient |
+| **D** | DailyHunt, Delhivery, Dell Technologies, Deloitte, Dhruva Space, Dialpad, Digit Insurance, Directi, Discord, Dolby, Doximity, DRDO, Dream11, Droom |
+| **E** | Ericsson, EY |
+| **F** | Fanatics, FICO, Fincover, Fischer Jordan, Flipkart, FlyFin, Franklin Templeton, Fujitsu, Furlenco, Fyle |
+| **G** | GE, GeeksForGeeks, GeekyAnts, Ghost, GitHub, Glassdoor, GlobalLogic, Globant, Godrej Aerospace, Gojek, GoodSpace, Google, GoPro, Grafana |
+| **H** | HackerEarth, HCLTech, HealthAsyst, HealthifyMe, Helpshift, HERE, Hexagon, HubSpot, Hugging Face |
+| **I** | IBM, ideaForge, Indeed, Infosys, Intuit, iQuanti, ISRO |
+| **J** | Jaguar Land Rover, Jar, JioSaavn, Juspay |
+| **K** | KPMG |
+| **L** | Lenovo, Lenskart, Licious, LinkedIn, LogicFruit, Lowe's, LPL Financial, L&T Technology Services |
+| **M** | magicpin, MakeMyTrip, MAQ Software, Mastery, MathWorks, Mattel, McKinsey, Media.net, Meta, Microsoft, MobiKwik, Mount Talent, Myntra |
+| **N** | Navi, NetApp, Netcracker, Netflix, Netmeds, Nielsen, Ninjacart, Nokia, Nomura, NTT DATA, nurture.farm, Nutanix, Nykaa |
+| **O** | Ola, OLX, OneCard, OnePlus, Optum, Optym, OYO |
+| **P** | Park+, PayU, Pazo, Persistent Systems, PharmEasy, Planful, PolicyBazaar, Practo, Priceline, Principal, Privado.ai, Prodapt, Providence, Proximity Labs, Publicis Sapient |
+| **Q** | Quadeye, Qualcomm, Quick Heal, QuickSell, Quora |
+| **R** | Rippling |
+| **S** | SalaryBox, SAP, Schneider Electric, Shaadi.com, Shiprocket, Shipsy, Shopify, Siemens, Siemens Healthineers, smallcase, Spinny, Spotify, SquadStack, Stack Overflow, Swiss Re, Synopsys |
+| **T** | Tata 1mg, Tata Advanced Systems, Tata Elxsi, Tata nexarc, TCS, Tech Mahindra, TEKsystems, Teradata, Tesla, ThoughtSpot |
+| **U** | Ubisoft, UBS (Credit Suisse), Udaan, UKG, Unicommerce, upGrad, Upstox, Upwork, Urban Company |
+| **V** | Valuefy, ValueLabs, Virtusa |
+| **W** | Whatfix, Wipro, Wissen |
+| **X** | Xiaomi, X (Twitter) |
+| **Y** | Yahoo, yellow.ai, Yelp, Yulu Bikes |
+| **Z** | Zepto, Zerodha, Zivame, Zoho, Zomato, Zoomcar, ZS |

@@ -2,7 +2,7 @@
 import unittest
 
 import monitor
-from monitor import check_job, group_pending, title_skip_reason
+from monitor import check_job, group_pending, keka_years, title_skip_reason, years_required
 
 JAVA_DESC = "You will build services in Java and Spring Boot. "
 
@@ -23,7 +23,8 @@ class Titles(unittest.TestCase):
         for t in ["Java Developer", "Junior Java Developer", "Java/Python Developer", "Software Engineer II",
                   "Backend Engineer", "Back End Developer", "SDE-2", "Full Stack Engineer",
                   "Member of Technical Staff", "Spring Boot Developer", "Entry Level Software Engineer", "Software Dev Engineer II",
-                  "Platform Engineer 2", "AWS Dev_Java_2 to 3yrs_RA"]:
+                  "Platform Engineer 2", "Software Engr II", "IT:Tech Engineer - Development",
+                      "Developer", "Engineer 2", "Associate Engineer - Platform", "Analyst", "Programmer Analyst II", "Member, Tech (Trading)", "AWS Dev_Java_2 to 3yrs_RA"]:
             self.assertEqual(decide(t)[0], "ok", t)
 
     def test_skipped(self):
@@ -82,6 +83,32 @@ class Alerts(unittest.TestCase):
         a, b, c = job("SWE", "one", "Pune"), job("SWE", "one", "Chennai"), job("SWE", "two", "Pune")
         groups = group_pending([a, b, c])
         self.assertEqual([g["locations"] for g in groups], [["Pune", "Chennai"], ["Pune"]])
+
+
+class DEShaw(unittest.TestCase):
+    def test_senior_member_is_judged_by_years(self):
+        for title in ("Senior Member, Tech (Trading)", "Member/Senior Member, Tech"):
+            shaw = {**job(title), "id": "des:1"}
+            self.assertIsNone(title_skip_reason(shaw), title)
+            self.assertEqual(title_skip_reason(job(title)), "senior title", title)
+        self.assertEqual(title_skip_reason({**job("Lead, Tech"), "id": "des:1"}), "senior title")
+
+
+class PlainTitles(unittest.TestCase):
+    def test_other_kinds_of_analyst_and_engineer_are_skipped(self):
+        for title in ("Business Analyst", "Financial Analyst", "Mechanical Engineer II", "Support Engineer",
+                      "Data Analyst", "Business Developer"):
+            self.assertIsNotNone(title_skip_reason(job(title)), title)
+
+    def test_plain_title_still_needs_java(self):
+        self.assertEqual(check_job(job("Analyst", "Excel and reporting, 1-3 years"))[0], "skip")
+        self.assertEqual(check_job(job("Analyst", "Java and SQL, 1-3 years"))[0], "ok")
+
+
+class Keka(unittest.TestCase):
+    def test_typed_in_years(self):
+        for text, want in (("2-4", (2, 4)), ("3+ yrs", (3, 3)), ("2 to 3 years", (2, 3)), ("", None), (None, None)):
+            self.assertEqual(years_required(keka_years(text)), want, text)
 
 
 class WorkdayQueue(unittest.TestCase):

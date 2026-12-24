@@ -1,10 +1,14 @@
+import base64
 import html
 import json
 import os
 import re
 import sys
 import time
+from urllib.parse import quote
+from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor
+from email.utils import parsedate_to_datetime
 from datetime import date, datetime, timedelta, timezone
 
 import requests
@@ -27,6 +31,7 @@ FAIL_ALERT_AFTER = 3         # Telegram alert when a source fails this many runs
 PRUNE_AFTER_DAYS = 45        # forget job IDs not seen in any successful fetch for this long
 WORKDAY_MAX_JOBS = 100       # max postings read per Workday company (20 per page, newest first)
 WORKDAY_FRESH_DAYS = 7       # Workday jobs posted longer ago than this are never alerted
+EIGHTFOLD_MAX_JOBS = 400      # max India postings read per Eightfold company
 ORACLE_MAX_JOBS = 100        # max postings read per Oracle company (newest first)
 RUN_BUDGET_SECONDS = 420     # after this, no new job-description downloads (rest wait for next run)
 WORKDAY_BUDGET_SECONDS = 240 # max time spent listing Workday companies per run
@@ -72,7 +77,10 @@ JAVA_REGEX = re.compile(
 GENERAL_ROLE_REGEX = re.compile(
     r"(?:software|sw)\s+(?:engineer|developer|dev(?:elopment)?\s+engineer)|\bsde\b|\bswe\b|"
     r"applications?\s+(?:development\s+)?(?:engineer|developer)|"
-    r"back[\s-]?end|full[\s-]?stack|platform\s+engineer|member\s+of\s+technical\s+staff", re.I)
+    r"\btech\s+engineer\b|back[\s-]?end|full[\s-]?stack|platform\s+engineer|member,\s*tech\b(?!\s*ops)|member\s+of\s+technical\s+staff|"
+    r"\b(?:programmer|software|technology|systems?|applications?)\s+(?:programmer\s+)?analyst\b|"
+    # just "Engineer", "Developer 2" or "Analyst - ...", with nothing before it to say which kind
+    r"^\s*(?:(?:associate|junior|jr\.?)\s+)?(?:engineer|developer|analyst)\s*(?:$|[-–—,(|/:]|[1-3]\b|i{1,3}\b)", re.I)
 # Other specialisms: skipped unless the title also names Java
 OTHER_STACK_REGEX = re.compile(
     r"\b(?:python|django|golang|ruby|php|\.net|ai|ml|genai|llm|machine\s+learning|"
@@ -104,6 +112,7 @@ MULTI_LOCATION = re.compile(r"^\d+\s+locations?$", re.I)  # Workday shows "3 Loc
 
 # ---------- COMPANY CONFIGS (slug -> display name) ----------
 GREENHOUSE = {
+    "digitalocean98": "DigitalOcean", "dropbox": "Dropbox",
     "stripe": "Stripe",
     "anthropic": "Anthropic",
     "databricks": "Databricks",
@@ -171,9 +180,9 @@ LEVER = {
     "levelai": "Level AI",
     "mindtickle": "MindTickle",
     "turvo": "Turvo",
-    "eternal": "Zomato (Eternal)",
 }
 ASHBY = {
+    "tekion": "Tekion",
     "openai": "OpenAI",
     "sarvam": "Sarvam AI",
     "snowflake": "Snowflake",
@@ -197,14 +206,11 @@ SMARTRECRUITERS = {
     "SWIGGY": "Swiggy",
     "Freshworks": "Freshworks",
     "grab": "Grab",
-    "unacademy": "Unacademy",
-    "cars24": "Cars24",
     "PHONEPELIMITED": "PhonePe",
     "BoschGroup": "Bosch",
     "aristanetworks": "Arista Networks",
     "continental": "Continental",
     "eurofins": "Eurofins",
-    "shipsy": "Shipsy",
     "WesternDigital": "Western Digital",
     "Nagarro1": "Nagarro",
     "Experian": "Experian",
@@ -212,12 +218,9 @@ SMARTRECRUITERS = {
 # (Display Name, host, tenant, site_name)
 WORKDAY = [
     ("NVIDIA", "nvidia.wd5.myworkdayjobs.com", "nvidia", "NVIDIAExternalCareerSite"),
-    ("Salesforce", "salesforce.wd12.myworkdayjobs.com", "salesforce", "External_Career_Site"),
-    ("Mastercard", "mastercard.wd1.myworkdayjobs.com", "mastercard", "CorporateCareers"),
     ("Workday", "workday.wd5.myworkdayjobs.com", "workday", "Workday"),
     ("Walmart", "walmart.wd504.myworkdayjobs.com", "walmart", "WalmartExternal"),
     ("Intel", "intel.wd1.myworkdayjobs.com", "intel", "External"),
-    ("PayPal", "paypal.wd1.myworkdayjobs.com", "paypal", "jobs"),
     ("Adobe", "adobe.wd5.myworkdayjobs.com", "adobe", "external_experienced"),
     ("Target", "target.wd5.myworkdayjobs.com", "target", "targetcareers"),
     ("Cisco", "cisco.wd5.myworkdayjobs.com", "cisco", "Cisco_Careers"),
@@ -225,20 +228,12 @@ WORKDAY = [
     ("Sabre", "sabre.wd1.myworkdayjobs.com", "sabre", "SabreJobs"),
     ("BlackLine", "blackline.wd108.myworkdayjobs.com", "blackline", "blacklinecareers"),
     ("Vertex", "vertexinc.wd1.myworkdayjobs.com", "vertexinc", "VertexInc"),
-    ("Accenture", "accenture.wd103.myworkdayjobs.com", "accenture", "AccentureCareers"),
     ("Visa", "visa.wd5.myworkdayjobs.com", "visa", "Visa"),
-    ("Morgan Stanley", "ms.wd5.myworkdayjobs.com", "ms", "private"),
     ("Broadcom", "broadcom.wd1.myworkdayjobs.com", "broadcom", "External_Career"),
     ("Autodesk", "autodesk.wd1.myworkdayjobs.com", "autodesk", "Ext"),
     ("Red Hat", "redhat.wd5.myworkdayjobs.com", "redhat", "Jobs"),
     ("Fidelity", "wd1.myworkdaysite.com", "fmr", "FidelityCareers"),
-    ("Nike", "nike.wd1.myworkdayjobs.com", "nike", "nke"),
-    ("S&P Global", "spgi.wd5.myworkdayjobs.com", "spgi", "SPGI_Careers"),
-    ("eBay", "ebay.wd5.myworkdayjobs.com", "ebay", "apply"),
     ("Ciena", "ciena.wd5.myworkdayjobs.com", "ciena", "Careers"),
-    ("Airbus", "ag.wd3.myworkdayjobs.com", "ag", "Airbus"),
-    ("BlackBerry", "bb.wd3.myworkdayjobs.com", "bb", "BlackBerry"),
-    ("Boeing", "boeing.wd1.myworkdayjobs.com", "boeing", "EXTERNAL_CAREERS"),
     ("BrowserStack", "browserstack.wd3.myworkdayjobs.com", "browserstack", "External"),
     ("Cadence", "cadence.wd1.myworkdayjobs.com", "cadence", "External_Careers"),
     ("Capital One", "capitalone.wd12.myworkdayjobs.com", "capitalone", "Capital_One"),
@@ -249,42 +244,27 @@ WORKDAY = [
     ("Equinix", "equinix.wd1.myworkdayjobs.com", "equinix", "External"),
     ("Expedia", "expedia.wd108.myworkdayjobs.com", "expedia", "search"),
     ("F5", "ffive.wd5.myworkdayjobs.com", "ffive", "f5jobs"),
-    ("Fractal", "fractal.wd1.myworkdayjobs.com", "fractal", "Careers"),
-    ("Genpact", "genpact.wd108.myworkdayjobs.com", "genpact", "External_Careers"),
     ("HPE / Juniper", "hpe.wd5.myworkdayjobs.com", "hpe", "Jobsathpe"),
     ("KLA", "kla.wd1.myworkdayjobs.com", "kla", "Search"),
     ("Micron", "micron.wd1.myworkdayjobs.com", "micron", "External"),
-    ("NCR", "ncr.wd1.myworkdayjobs.com", "ncr", "ext_apac"),
     ("Palo Alto Networks", "paloaltonetworks.wd5.myworkdayjobs.com", "paloaltonetworks", "panwexternalcareers"),
     ("Postman", "postman.wd108.myworkdayjobs.com", "postman", "careers"),
-    ("Quantiphi", "quantiphi.wd1.myworkdayjobs.com", "quantiphi", "Careers_at_Quantiphi"),
     ("Samsung", "sec.wd3.myworkdayjobs.com", "sec", "Samsung_Careers"),
     ("Sprinklr", "sprinklr.wd1.myworkdayjobs.com", "sprinklr", "careers"),
-    ("Unisys", "unisys.wd5.myworkdayjobs.com", "unisys", "External"),
     ("Analog Devices", "analogdevices.wd1.myworkdayjobs.com", "analogdevices", "External"),
     ("Applied Materials", "amat.wd1.myworkdayjobs.com", "amat", "External"),
     ("BlackRock", "blackrock.wd1.myworkdayjobs.com", "blackrock", "BlackRock_Professional"),
-    ("Barclays", "barclays.wd3.myworkdayjobs.com", "barclays", "External_Career_Site_Barclays"),
-    ("Deutsche Bank", "db.wd3.myworkdayjobs.com", "db", "DBWebsite"),
     ("Disney", "disney.wd5.myworkdayjobs.com", "disney", "disneycareer"),
-    ("Fiserv", "fiserv.wd5.myworkdayjobs.com", "fiserv", "EXT"),
-    ("FactSet", "factset.wd108.myworkdayjobs.com", "factset", "FactSetCareers"),
-    ("GE HealthCare", "gehc.wd5.myworkdayjobs.com", "gehc", "GEHC_ExternalSite"),
     ("HP", "hp.wd5.myworkdayjobs.com", "hp", "ExternalCareerSite"),
     ("athenahealth", "athenahealth.wd1.myworkdayjobs.com", "athenahealth", "External"),
     ("Gartner", "gartner.wd5.myworkdayjobs.com", "gartner", "EXT"),
     ("Maersk", "maersk.wd3.myworkdayjobs.com", "maersk", "Maersk_Careers"),
-    ("PwC", "pwc.wd3.myworkdayjobs.com", "pwc", "Global_Experienced_Careers"),
-    ("Philips", "philips.wd3.myworkdayjobs.com", "philips", "jobs-and-careers"),
     ("Rakuten", "rakuten.wd1.myworkdayjobs.com", "rakuten", "RakutenInc"),
     ("Shell", "shell.wd3.myworkdayjobs.com", "shell", "ShellCareers"),
-    ("State Street", "statestreet.wd1.myworkdayjobs.com", "statestreet", "Global"),
     ("Thomson Reuters", "thomsonreuters.wd5.myworkdayjobs.com", "thomsonreuters", "External_Career_Site"),
     ("Verizon", "verizon.wd12.myworkdayjobs.com", "verizon", "verizon-careers"),
     ("Warner Bros Discovery", "warnerbros.wd5.myworkdayjobs.com", "warnerbros", "global"),
     ("Zendesk", "zendesk.wd1.myworkdayjobs.com", "zendesk", "zendesk"),
-    ("Trimble", "trimble.wd1.myworkdayjobs.com", "trimble", "TrimbleCareers"),
-    ("Wells Fargo", "wd1.myworkdaysite.com", "wf", "WellsFargoJobs"),
     ("NatWest", "rbs.wd3.myworkdayjobs.com", "rbs", "RBS"),
     ("Cohesity", "cohesity.wd5.myworkdayjobs.com", "cohesity", "Cohesity_Careers"),
     ("Zoom", "zoom.wd5.myworkdayjobs.com", "zoom", "Zoom"),
@@ -293,26 +273,51 @@ WORKDAY = [
     ("Equifax", "equifax.wd5.myworkdayjobs.com", "equifax", "External"),
     ("Snap", "snapchat.wd1.myworkdayjobs.com", "snapchat", "snap"),
     ("Amgen", "amgen.wd1.myworkdayjobs.com", "amgen", "Careers"),
-    ("Medtronic", "medtronic.wd1.myworkdayjobs.com", "medtronic", "MedtronicCareers"),
-    ("Sanofi", "sanofi.wd3.myworkdayjobs.com", "sanofi", "SanofiCareers"),
-    ("MSD", "msd.wd5.myworkdayjobs.com", "msd", "SearchJobs"),
-    ("Evernorth (Cigna)", "cigna.wd5.myworkdayjobs.com", "cigna", "cignacareers"),
-    ("Invesco", "invesco.wd1.myworkdayjobs.com", "invesco", "IVZ"),
     ("Bank of America", "ghr.wd1.myworkdayjobs.com", "ghr", "lateral-apac"),
-    ("Finastra", "finastra.wd3.myworkdayjobs.com", "finastra", "FINC"),
-    ("PTC", "ptc.wd1.myworkdayjobs.com", "ptc", "PTC"),
     ("Synchrony", "synchronyfinancial.wd5.myworkdayjobs.com", "synchronyfinancial", "careers"),
     ("SUSE", "suse.wd3.myworkdayjobs.com", "suse", "Jobsatsuse"),
     ("Avalara", "avalara.wd1.myworkdayjobs.com", "avalara", "avalara_careers"),
-    ("Bentley Systems", "bentleysystems.wd5.myworkdayjobs.com", "bentleysystems", "bentley"),
-    ("Comcast", "comcast.wd115.myworkdayjobs.com", "comcast", "Comcast_Careers"),
-    ("Synechron", "synechron.wd1.myworkdayjobs.com", "synechron", "SynechronCareers"),
-    ("ModMed", "modmed.wd501.myworkdayjobs.com", "modmed", "ModMed12"),
 ]
 
 
+EIGHTFOLD = [  # name, host, domain, uses the new API
+    ("HSBC", "portal.careers.hsbc.com", "hsbc.com", False),
+    ("Amdocs", "jobs.amdocs.com", "amdocs.com", True),
+    ("Morgan Stanley", "morganstanley.eightfold.ai", "morganstanley.com", True),
+    ("PayPal", "paypal.eightfold.ai", "paypal.com", True),
+]
+PHENOM = [  # name, site, how the site writes India
+    ("Mastercard", "https://careers.mastercard.com", "India"),
+    ("eBay", "https://jobs.ebayinc.com", "India"),
+    ("OpenText", "https://careers.opentext.com", "IND"),
+]
+JOB_FEEDS = [  # name, prefix, file with every job worldwide, minutes between checks (the files are big)
+    ("ADP", "adp", "https://jobs.adp.com/en/jobs/xml/?rss=true", 55),
+    ("ServiceNow", "snow", "https://careers.servicenow.com/jobs/xml/?rss=true", 25),
+    ("Uber", "uber", "https://jobs.uber.com/en/jobs/xml/?rss=true", 25),
+]
+
+KEKA = [  # name in the address, company, account number (inside the careers page: /ats/documents/<number>/)
+    ("jupiter", "Jupiter", "b5279857-cf81-4dde-a215-fc48957ee2b5"),
+    ("lambdatest", "LambdaTest", "ba76ae62-6aee-446a-a292-a7c27c5304cc"),
+    ("loop", "Loop Health", "3c648902-7075-4758-8ad3-c077e36641f4"),
+    ("zuddl", "Zuddl", "deb3aadf-d15f-4d65-a118-28e05ab0fb5e"),
+    ("cars24", "Cars24", "97b60e0e-c2f6-4215-89a8-84d29118b028"),
+]
+
+KULA = {"acko": "Acko", "cashfree": "Cashfree"}
+
+RIPPLEHIRE = [  # name, careers page, what to search for (*:* = everything; Axis has 9,000+ jobs)
+    ("hdfcbank", "HDFC Bank", "https://hdfcbank.ripplehire.com/candidate/careers", ("*:*",)),
+    ("axisbank", "Axis Bank", "https://www.axis.bank.in/careers", ("java", "software", "developer")),
+    ("freecharge", "Freecharge", "https://careers.freecharge.in/", ("*:*",)),
+]
+
 # (Display Name, host, site): companies on Oracle Recruiting Cloud
 ORACLE = [
+    ("BNY Mellon", "eofe.fa.us2.oraclecloud.com", "BNY-Careers"),
+    ("Honeywell", "ibqbjb.fa.ocs.oraclecloud.com", "Honeywell"),
+    ("American Express", "egug.fa.us2.oraclecloud.com", "CX_1"),
     ("Oracle", "eeho.fa.us2.oraclecloud.com", "CX_45001"),
     ("Goldman Sachs", "hdpc.fa.us2.oraclecloud.com", "LateralHiring"),
     ("JP Morgan", "jpmc.fa.oraclecloud.com", "CX_1001"),
@@ -405,6 +410,9 @@ def years_required(text: str):
 def title_skip_reason(job: dict):
     """Why the title/location rules drop this job, or None if it passes."""
     title, loc = job["title"].replace("_", " "), job["location"]
+    if job["id"].startswith("des:"):  # D. E. Shaw's "Senior Member" can mean 1-5 years: let the years decide
+        title = re.sub(r"\bsenior\s+member\b", "Member", title, flags=re.I)
+    title = re.sub(r"\bengr\b", "Engineer", title, flags=re.I)  # Honeywell: "Software Engr II"
     # Workday sometimes lists "3 Locations" or nothing: check_job reads the real ones later
     hidden_loc = job["id"].startswith("wd:") and (loc == "Unknown" or MULTI_LOCATION.match(loc.strip()))
     if not LOCATION_REGEX.search(loc) and not hidden_loc:
@@ -474,7 +482,65 @@ def fetch_description(job: dict) -> str:
         if indian:
             job["location"] = ", ".join(indian)
         return to_text(info.get("jobDescription"))
+    if m[0] == "ef":
+        _, host, domain, jid, new_api = m
+        r = session.get(f"https://{host}/api/pcsx/position_details", timeout=25,
+                        params={"position_id": jid, "domain": domain, "hl": "en"}) if new_api else \
+            session.get(f"https://{host}/api/apply/v2/jobs/{jid}", timeout=25, params={"domain": domain})
+        r.raise_for_status()
+        return to_text(r.json()["data"]["jobDescription"] if new_api else r.json()["job_description"])
+    if m[0] == "ku":
+        r = session.get(f"https://careers.kula.ai/{m[1]}/{m[2]}", timeout=25)
+        r.raise_for_status()
+        posting = re.search(r'ld\+json[^>]*>(.*?)</script>', r.text, re.S).group(1)
+        return to_text(json.loads(posting)["description"])
+    if m[0] == "rh":
+        r = session.get(m[1] + "candidatejobdetail", timeout=25, headers={"Accept": "application/json"},
+                        params={"token": m[2], "jobSeq": m[3], "source": "CAREERSITE", "lang": "en"})
+        r.raise_for_status()
+        text = re.sub(r"<style.*?</style>", " ", r.json()["jobVO"]["jobDesc"] or "", flags=re.S)
+        return f"{m[4]} experience. {to_text(text)}"
+    if m[0] == "apple":
+        r = session.get(f"https://jobs.apple.com/en-in/details/{m[1]}/{m[2]}", timeout=25)
+        r.raise_for_status()
+        raw = re.search(r'__staticRouterHydrationData = JSON\.parse\((".*?")\);', r.text).group(1)
+        d = json.loads(json.loads(raw))["loaderData"]["jobDetails"]["jobsData"]
+        return to_text(" ".join(str(d.get(k) or "") for k in (
+            "jobSummary", "description", "responsibilities", "minimumQualifications", "preferredQualifications")))
+    if m[0] == "im":
+        r = session.get(f"https://jobs.klimb.io/indiamart/{m[1]}?source=careers", timeout=25)
+        r.raise_for_status()
+        return f"{m[2]} experience. {page_text(r.text)}"
+    if m[0] == "ph":
+        r = session.get(m[1], timeout=25)
+        r.raise_for_status()
+        data = r.text.partition("phApp.ddo = ")[2]
+        return to_text(json.JSONDecoder().raw_decode(data)[0]["jobDetail"]["data"]["job"]["description"])
+    if m[0] == "ld":  # a job page that carries its details in a standard JobPosting block
+        r = session.get(m[1], timeout=25)
+        r.raise_for_status()
+        for block in re.findall(r'ld\+json[^>]*>(.*?)</script>', r.text, re.S):
+            posting = json.loads(block, strict=False)
+            if isinstance(posting, dict) and posting.get("@type") == "JobPosting":
+                job["date"] = job["date"] or (posting.get("datePosted") or "")[:10]
+                return to_text(posting.get("description"))
+        raise ValueError("no job details on the page")
+    if m[0] == "db":
+        r = session.get(f"https://api-deutschebank.beesite.de/jobhtml/{m[1]}.json", timeout=25)
+        r.raise_for_status()
+        return to_text(r.json()["html"])
+    if m[0] == "sf":
+        return to_text(salesforce_descriptions().get(m[1]))
+    if m[0] == "page":  # a plain web page: keep the part between two known phrases
+        r = session.get(m[1], timeout=25)
+        r.raise_for_status()
+        return page_text(r.text).partition(m[2])[2].partition(m[3])[0]
     return ""
+
+
+def page_text(page: str) -> str:
+    return to_text(re.sub(r"<(script|style)\b.*?</\1>", " ", re.sub(r"<!--.*?-->", " ", page, flags=re.S),
+                          flags=re.S | re.I))
 
 
 def check_job(job: dict):
@@ -773,6 +839,486 @@ def fetch_amazon():
     return out
 
 
+def fetch_deshaw():
+    """D. E. Shaw India's public openings, read from the data inside its careers page."""
+    r = session.get("https://www.deshawindia.com/careers", timeout=30)
+    r.raise_for_status()
+    page = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', r.text, re.S)
+    jobs = json.loads(page.group(1))["props"]["pageProps"]["regularJobs"]
+    if not jobs:  # their page marks a failed load with an empty list
+        raise ValueError("careers page listed no jobs")
+    out = []
+    for j in jobs:
+        d = j["data"].get("jobDescription") or {}
+        out.append({
+            "id": f"des:{j['id']}",
+            "company": "D. E. Shaw",
+            "title": j.get("displayName") or "",
+            "location": ", ".join(o["name"] for o in j.get("office") or []) or "India",
+            "url": f"https://www.deshawindia.com/careers/{j['data']['jobUrl']}",
+            "date": "",  # the site doesn't show one
+            "desc": " ".join(to_text(" ".join(d[k]) if isinstance(d.get(k), list) else d.get(k)) for k in (
+                "websiteDescription", "responsibilities", "responsibilitiesHtml",
+                "peopleWeAreLookingFor", "peopleWeAreLookingForHtml")),
+        })
+    return out
+
+
+def fetch_cloudflare():
+    """On Greenhouse, but the city is only in the "offices" list ("In-Office" is the location)."""
+    r = session.get("https://boards-api.greenhouse.io/v1/boards/cloudflare/jobs?content=true", timeout=40)
+    r.raise_for_status()
+    return [{
+        "id": f"gh:cloudflare:{j['id']}",
+        "company": "Cloudflare",
+        "title": j.get("title") or "",
+        "location": ", ".join(o["name"] for o in j.get("offices") or [] if o.get("name")) or "Unknown",
+        "url": j.get("absolute_url") or "",
+        "date": (j.get("first_published") or "")[:10],
+        "desc": to_text(j.get("content")),
+    } for j in r.json()["jobs"]]
+
+
+def fetch_eightfold(name, host, domain, new_api):
+    """India jobs from a careers site run by Eightfold. Sites use either its old or its new API."""
+    out, seen_ids = [], set()
+    while len(out) < EIGHTFOLD_MAX_JOBS:
+        if new_api:
+            r = session.get(f"https://{host}/api/pcsx/search", timeout=25, params={
+                "domain": domain, "query": "", "location": "India", "start": len(out), "sort_by": "timestamp"})
+        else:
+            r = session.get(f"https://{host}/api/apply/v2/jobs", timeout=25, params={
+                "domain": domain, "location": "India", "start": len(out), "num": 10, "sort_by": "timestamp"})
+        r.raise_for_status()
+        data = r.json()["data"] if new_api else r.json()
+        jobs = [j for j in data["positions"] if j["id"] not in seen_ids]
+        for j in jobs:
+            seen_ids.add(j["id"])
+            out.append({
+                "id": f"ef:{host}:{j['id']}",
+                "company": name,
+                "title": j.get("name") or "",
+                "location": ", ".join(j.get("locations") or []) or "Unknown",
+                "url": f"https://{host}/careers/job/{j['id']}",
+                "date": _date_from_ms((j.get("postedTs") or j.get("t_create") or 0) * 1000),
+                "meta": ("ef", host, domain, j["id"], new_api),
+            })
+        if not jobs or len(out) >= data.get("count", 0):
+            break
+    return out
+
+
+def fetch_kula(slug, name):
+    """The job list is inside the page as escaped JSON chunks."""
+    r = session.get(f"https://careers.kula.ai/{slug}", timeout=30)
+    r.raise_for_status()
+    page = "".join(json.loads(f'"{x}"') for x in re.findall(
+        r'self\.__next_f\.push\(\[1,"((?:[^"\\]|\\.)*)"\]\)', r.text))
+    links = {n: path for path, n in re.findall(rf"/{slug}/((\d+)-[\w-]+)", r.text)}
+    out, done = [], set()
+    for m in re.finditer(r'\{"id":\d+,"account_id":', page):
+        j, _ = json.JSONDecoder().raw_decode(page, m.start())
+        if j["id"] in done or not j.get("title") or j.get("on_career_page") is False:
+            continue
+        done.add(j["id"])
+        offices = (j.get("ats_job") or {}).get("offices") or []
+        path = links.get(str(j["id"]), str(j["id"]))
+        out.append({
+            "id": f"ku:{slug}:{j['id']}",
+            "company": name,
+            "title": j["title"],
+            "location": "; ".join(o.get("location") or o.get("name") or "" for o in offices) or "Unknown",
+            "url": f"https://careers.kula.ai/{slug}/{path}",
+            "date": (j.get("launch_at") or "")[:10],
+            "meta": ("ku", slug, path),
+        })
+    if not out:
+        raise ValueError("careers page listed no jobs")
+    return out
+
+
+def fetch_ripplehire(slug, name, page_url, searches):
+    """Indian banks' job system. The careers page holds the public key its job list needs."""
+    r = session.get(page_url, timeout=25)
+    r.raise_for_status()
+    key = re.search(r"token=(\w+)&(?:amp;)?source=CAREERSITE", f"{r.url} {r.text}").group(1)
+    base, found = f"https://{slug}.ripplehire.com/candidate/", {}
+    for text in searches:
+        r = session.post(base + "candidatejobsearch", timeout=40, headers={"Accept": "application/json"},
+                         data={"lang": "en", "careerSiteUrlParams": json.dumps({
+                             "page": 0, "search": text, "token": key, "source": "CAREERSITE", "pagesize": 1000})})
+        r.raise_for_status()
+        found.update((j["jobSeq"], j) for j in r.json()["jobVoList"] or [])
+    return [{
+        "id": f"rh:{slug}:{seq}",
+        "company": name,
+        "title": j.get("jobTitle") or "",
+        "location": f"{(j.get('locations') or '').strip()}, India".lstrip(", "),
+        "url": f"{base}?token={key}&source=CAREERSITE#detail/job/{seq}",
+        "date": "",  # not shown in the list
+        "meta": ("rh", base, key, seq, j.get("jobReqExp") or ""),
+    } for seq, j in found.items()]
+
+
+def fetch_keka(slug, name, account):
+    r = session.get(f"https://{slug}.keka.com/careers/api/embedjobs/default/active/{account}", timeout=25)
+    r.raise_for_status()
+    return [{
+        "id": f"kk:{slug}:{j['id']}",
+        "company": name,
+        "title": to_text(j.get("title")),
+        "location": ", ".join(", ".join(x for x in (l.get("city"), l.get("countryName")) if x)
+                              for l in j.get("jobLocations") or []) or "India",
+        "url": f"https://{slug}.keka.com/careers/jobdetails/{j['id']}",
+        "date": (j.get("publishedOn") or "")[:10],
+        "desc": f"{keka_years(j.get('experience'))} {to_text(j.get('description'))}",
+    } for j in r.json()]
+
+
+def keka_years(text):
+    """Keka's experience box is free text: "2-4", "3+ yrs", "2 to 3 years"."""
+    text = (text or "").strip()
+    if re.fullmatch(r"[\d\s.+–-]+", text):
+        text += " years"
+    return f"{text} experience." if text else ""
+
+
+def fetch_job_feed(name, prefix, url):
+    """Some sites publish every job worldwide as one big file, so it's read less often (see JOB_FEEDS)."""
+    r = session.get(url, timeout=60)
+    r.raise_for_status()
+    postings = re.findall(r"<job>(.*?)</job>", r.content.decode("utf-8"), re.S)
+    if not postings:
+        raise ValueError(f"{name}: no jobs in the file")
+    out = []
+    for x in postings:
+        f = dict(re.findall(r"<(\w+)><!\[CDATA\[(.*?)\]\]></\1>", x, re.S))
+        if f.get("country") in ("India", "Ind", "IN"):
+            out.append({
+                "id": f"{prefix}:{f['requisitionid']}",
+                "company": name,
+                "title": to_text(f.get("title")),
+                "location": f"{f.get('city', '')}, India",
+                "url": f["url"],
+                "date": _date_from_rss(f.get("date")),
+                "desc": to_text(f.get("description")),
+            })
+    return out
+
+
+def fetch_phenom(name, site, india):
+    """India jobs from a careers site run by Phenom."""
+    out, start = [], 0
+    while start < 500:
+        r = session.post(f"{site}/widgets", timeout=30, json={
+            "lang": "en_us", "deviceType": "desktop", "country": "us", "pageName": "search-results",
+            "ddoKey": "refineSearch", "sortBy": "Most recent", "from": start, "size": 100, "jobs": True,
+            "counts": True, "all_fields": ["country"], "clearAll": False, "jdsource": "facets",
+            "isSliderEnable": False, "keywords": "", "global": True, "selected_fields": {"country": [india]}})
+        r.raise_for_status()
+        data = r.json()["refineSearch"]
+        jobs = data["data"]["jobs"]
+        for j in jobs:
+            out.append({
+                "id": f"ph:{name}:{j['jobId']}",
+                "company": name,
+                "title": j.get("title") or "",
+                "location": f"{j.get('city') or ''}, India".lstrip(", "),
+                "url": f"{site}/us/en/job/{j['jobId']}",
+                "date": (j.get("postedDate") or "")[:10],
+                "meta": ("ph", f"{site}/us/en/job/{j['jobId']}"),
+            })
+        start += len(jobs)
+        if not jobs or start >= data["totalHits"]:
+            break
+    return out
+
+
+def fetch_deutsche_bank():
+    search = {"LanguageCode": "en",
+              "SearchParameters": {"FirstItem": 1, "CountItem": 500,
+                                   "Sort": [{"Criterion": "PublicationStartDate", "Direction": "DESC"}]},
+              "SearchCriteria": [{"CriterionName": "PositionLocation.Country", "CriterionValue": "81"}]}  # India
+    r = session.get("https://api-deutschebank.beesite.de/search/", params={"data": json.dumps(search)}, timeout=40)
+    r.raise_for_status()
+    out = []
+    for item in r.json()["SearchResult"]["SearchResultItems"]:
+        j = item["MatchedObjectDescriptor"]
+        cities = [c["CityName"] for c in j["PositionLocation"] if c.get("CountryCode") == "IN" and c.get("CityName")]
+        out.append({
+            "id": f"db:{j['PositionID']}",
+            "company": "Deutsche Bank",
+            "title": to_text(j.get("PositionTitle")),
+            "location": ", ".join(cities + ["India"]),
+            "url": f"https://careers.db.com/professionals/search-roles/#/professional/job/{j['PositionID']}",
+            "date": j.get("PublicationStartDate") or "",
+            "meta": ("db", j["PositionID"]),
+        })
+    return out
+
+
+def fetch_wells_fargo():
+    out, page = [], 1
+    while page <= 10:
+        r = session.get("https://www.wellsfargojobs.com/en/jobs/", timeout=30,
+                        params={"country": "India", "pagesize": 50, "page": page})
+        r.raise_for_status()
+        cards = r.text.split('<div class="card card-job')[1:]
+        if page == 1 and not cards:
+            raise ValueError("Wells Fargo: no jobs on the page")
+        for c in cards:
+            path, jid = re.search(r'href="(/en/jobs/(r-\d+)/[^"]*)"', c).groups()
+            place = re.search(r'job-meta">.*?<li[^>]*>(.*?)</li>', c, re.S)
+            out.append({
+                "id": f"wf:{jid}",
+                "company": "Wells Fargo",
+                "title": to_text(re.search(r"<h2.*?</h2>", c, re.S).group()),
+                "location": (to_text(place.group(1)) + ", " if place else "") + "India",
+                "url": "https://www.wellsfargojobs.com" + path,
+                "date": "",
+                "meta": ("ld", "https://www.wellsfargojobs.com" + path),
+            })
+        if len(cards) < 50:
+            break
+        page += 1
+    return out
+
+
+def fetch_nike():
+    out, page = {}, 1
+    while page <= 30:
+        r = session.get(f"https://careers.nike.com/jobs/page/{page}", timeout=30,
+                        params={"filter[country][0]": "India"})
+        r.raise_for_status()
+        state = r.text.partition("window.__PRELOAD_STATE__ = ")[2]
+        data = json.JSONDecoder().raw_decode(state)[0]["jobSearch"]
+        for j in data["jobs"]:
+            cities = [p.get("city") for p in j["locations"] if p.get("country") == "India" and p.get("city")]
+            url = "https://careers.nike.com/" + j["originalURL"]
+            out[j["requisitionID"]] = {
+                "id": f"nike:{j['requisitionID']}",
+                "company": "Nike",
+                "title": j.get("title") or "",
+                "location": ", ".join(cities + ["India"]),
+                "url": url,
+                "date": "",
+                "meta": ("ld", url),
+            }
+        if not data["jobs"] or page * 10 >= data["totalJob"]:
+            break
+        page += 1
+        time.sleep(0.3)
+    return list(out.values())
+
+
+SALESFORCE_FILES = "https://a.sfdcstatic.com/digital/xsf/careers/prod/"
+
+
+def fetch_salesforce():
+    """The job list comes without descriptions; those are in a second, bigger file (salesforce_descriptions)."""
+    r = session.get(SALESFORCE_FILES + "jobs_1.json", timeout=40)
+    r.raise_for_status()
+    out = []
+    for j in r.json()["Report_Entry"]:
+        if "India" not in (j.get("Countries") or []):
+            continue
+        places = [j.get("Job_Requisition_Primary_Location") or "",
+                  *(j.get("Job_Requisition_Additional_Locations") or "").split(";")]
+        out.append({
+            "id": f"sf:{j['Job_Requisition_Ref_ID']}",
+            "company": "Salesforce",
+            "title": j.get("Job_Posting_Title") or "",
+            "location": ", ".join(p.strip() for p in places if p.strip().startswith("India")) or "India",
+            "url": j["External_Job_Posting_Site"],
+            "date": j.get("External_Job_Posting_Start_Date") or "",
+            "meta": ("sf", j["Job_Requisition_Ref_ID"]),
+        })
+    return out
+
+
+@lru_cache(maxsize=1)
+def salesforce_descriptions():
+    r = session.get(SALESFORCE_FILES + "jobs_2.json", timeout=60)
+    r.raise_for_status()
+    return {j["Job_Requisition_Ref_ID"]: j.get("Job_Description") for j in r.json()["Report_Entry"]}
+
+
+def fetch_sharechat():
+    r = session.post("https://sharechat.mynexthire.com/employer/careers/reqlist/get", timeout=30,
+                     json={"source": "careers", "code": "", "filterByBuId": -1})
+    r.raise_for_status()
+    out = []
+    for j in r.json()["reqDetailsBOList"]:
+        page = {"pageType": "jd", "cvSource": "careers", "reqId": j["reqId"],
+                "requester": {"id": "", "code": "", "name": ""}, "page": "careers", "bufilter": -1, "customFields": {}}
+        link = base64.b64encode(json.dumps(page, separators=(",", ":")).encode()).decode()
+        years = ""
+        if j.get("expMin") is not None and j.get("expMax"):
+            years = f"{j['expMin']:g}-{j['expMax']:g} years experience. "
+        out.append({
+            "id": f"share:{j['reqId']}",
+            "company": "ShareChat",
+            "title": j.get("reqTitle") or "",
+            "location": f"{j.get('location') or ''}, India".lstrip(", "),
+            "url": f"https://sharechat.mynexthire.com/employer/jobs?src=careers&p={quote(link)}",
+            "date": "",
+            "desc": years + to_text(j.get("jdDisplay")),
+        })
+    return out
+
+
+def _date_from_rss(text):
+    if re.match(r"\d{4}-\d\d-\d\d", text or ""):
+        return text[:10]
+    try:
+        return parsedate_to_datetime(text).date().isoformat()
+    except (TypeError, ValueError):
+        return ""
+
+
+def fetch_infor():
+    r = session.get("https://careers.infor.com/jobs.rss", timeout=40)
+    r.raise_for_status()
+    out = []
+    for x in re.findall(r"<item>(.*?)</item>", r.content.decode("utf-8"), re.S):
+        f = dict(re.findall(r"<(title|link|pubDate|content:encoded)>(.*?)</\1>", x, re.S))
+        text = to_text(f["content:encoded"])
+        loc = re.search(r"Location:\s*</strong>(.*?)</p>", html.unescape(f["content:encoded"]), re.S)
+        out.append({
+            "id": f"inf:{f['link'].rstrip('/').rsplit('/', 1)[-1]}",
+            "company": "Infor",
+            "title": to_text(f["title"]),
+            "location": to_text(loc.group(1)) if loc else "Unknown",
+            "url": f["link"],
+            "date": _date_from_rss(f.get("pubDate")),
+            "desc": text,
+        })
+    return out
+
+
+def fetch_epam():
+    out = []
+    while len(out) < 500:
+        r = session.get("https://careers.epam.com/api/jobs/v2/search/careers-i18n", timeout=30, params={
+            "from": len(out), "size": 50, "lang": "en", "facets": "country=4060741400035606931"})  # India
+        r.raise_for_status()
+        data = r.json()["data"]
+        for j in data["jobs"]:
+            category = j.get("category") or {}
+            out.append({
+                "id": f"epam:{j['uid']}",
+                "company": "EPAM",
+                "title": j.get("name") or "",
+                "location": ", ".join(c["name"] for c in j.get("city") or [] if c.get("name")) + ", India",
+                "url": "https://careers.epam.com" + j["seo"]["url"],
+                "date": (j.get("created_at") or "")[:10],
+                "desc": to_text(" ".join([j.get("description") or "", json.dumps(category, ensure_ascii=False),
+                                          " ".join(j.get("skills") or [])])),
+            })
+        if not data["jobs"] or len(out) >= data["total"]:
+            break
+    return out
+
+
+def fetch_apple():
+    """Apple's newest India jobs that mention Java (its search covers the description)."""
+    r = session.get("https://jobs.apple.com/en-in/search", timeout=30,
+                    params={"location": "india-INDC", "search": "java", "sort": "newest"})
+    r.raise_for_status()
+    raw = re.search(r'__staticRouterHydrationData = JSON\.parse\((".*?")\);', r.text).group(1)
+    jobs = json.loads(json.loads(raw))["loaderData"]["search"]["searchResults"]
+    return [{
+        "id": f"apple:{j['positionId']}",
+        "company": "Apple",
+        "title": j.get("postingTitle") or "",
+        "location": ", ".join(l["name"] for l in j.get("locations") or []) + ", India",
+        "url": f"https://jobs.apple.com/en-in/details/{j['positionId']}/{j['transformedPostingTitle']}",
+        "date": j.get("postingDate") or "",
+        "meta": ("apple", j["positionId"], j["transformedPostingTitle"]),
+    } for j in jobs]
+
+
+def fetch_cult():
+    """Cure.fit / Cult.fit, all India."""
+    out = []
+    while len(out) < 400:
+        r = session.post("https://public.zwayam.com/jobs/search", timeout=25, data={
+            "domain": "careers.cult.fit", "companyId": "MTU0NzA=",
+            "filterCri": json.dumps({"paginationStartNo": len(out), "selectedCall": "sort", "anyOfTheseWords": "",
+                                     "sortCriteria": {"name": "modifiedDate", "isAscending": False}})})
+        r.raise_for_status()
+        data = r.json()["data"]
+        for j in (x["_source"] for x in data["data"]):
+            out.append({
+                "id": f"cult:{j['id']}",
+                "company": "Cure.fit",
+                "title": j.get("jobTitle") or "",
+                "location": f"{j.get('location') or ''}, India",
+                "url": f"https://careers.cult.fit/cult/jobview/{j['jobUrl']}",
+                "date": _date_from_ms(j.get("jobCreatedDate")),
+                "desc": f"{j.get('yrsOfExperience') or ''} experience. " + to_text(" ".join(str(j.get(k) or "") for k in (
+                    "shortDescription", "role", "longDescription", "skillSet"))),
+            })
+        if not data["data"] or not data.get("hasMoreData"):
+            break
+    return out
+
+
+def fetch_indiamart():
+    r = session.get("https://joblist.klimb.io/indiamart", timeout=25)
+    r.raise_for_status()
+    out = []
+    for block in re.split(r'(?=<div\s+data-template-department=)', r.text)[1:]:
+        jid = re.search(r"/indiamart/([0-9a-f]{24})", block)
+        if not jid:  # the page's own blank template
+            continue
+        title = re.search(r'class="role-new role">(.*?)</div>', block, re.S)
+        years = re.search(r"\d+\s*-\s*\d+ years", block)
+        city = re.search(r'data-template-locaName="([^"]*)"', block)
+        out.append({
+            "id": f"im:{jid.group(1)}",
+            "company": "IndiaMART",
+            "title": to_text(title.group(1)),
+            "location": f"{city.group(1) if city else ''}, India",
+            "url": f"https://jobs.klimb.io/indiamart/{jid.group(1)}?source=careers",
+            "date": "",
+            "meta": ("im", jid.group(1), years.group(0) if years else ""),
+        })
+    if not out:
+        raise ValueError("careers page listed no jobs")
+    return out
+
+
+def fetch_jio():
+    """The newest 10 jobs in Jio's two technical categories."""
+    base = "https://careers.jio.com/"
+    r = session.get(base + "frmJobCategories.aspx", timeout=30)
+    r.raise_for_status()
+    links = [(to_text(label), href) for href, label in
+             re.findall(r'href="(frmfuncwisejob[^"]+)">(.*?)</a>', r.text, re.S)]
+    out = []
+    for category in ("IT & Systems", "Engineering & Technology"):
+        href = next(h for label, h in links if category in label)
+        r = session.get(base + html.unescape(href).replace("+", "%2B"), timeout=30)
+        r.raise_for_status()
+        for href, title, jid, city, posted in re.findall(
+                r'href="(frmjobdescription[^"]+)">([^<]*?)\(\s*(\d+)\s*\)</a>.*?_Label2_\d+">(.*?)</span>'
+                r'.*?_Label1_\d+">(.*?)</span>', r.text, re.S):
+            url = base + html.unescape(href).replace("+", "%2B")
+            out.append({
+                "id": f"jio:{jid}",
+                "company": "Jio",
+                "title": to_text(title),
+                "location": f"{to_text(city)}, India",
+                "url": url,
+                "date": to_text(posted),
+                "meta": ("page", url, "Job Responsibilities", "Please update your profile"),
+            })
+    if not out:
+        raise ValueError("careers page listed no jobs")
+    return out
+
+
 # ---------- TELEGRAM ----------
 def send_telegram(text: str) -> None:
     url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
@@ -875,7 +1421,32 @@ def build_sources() -> list:
           for cfg in ORACLE]
     s += [
         {"fn": fetch_amazon, "args": (), "label": "custom/amazon", "prefix": "amz:"},
+        {"fn": fetch_deshaw, "args": (), "label": "custom/deshaw", "prefix": "des:"},
+        {"fn": fetch_cloudflare, "args": (), "label": "gh/cloudflare", "prefix": "gh:cloudflare:"},
+        {"fn": fetch_deutsche_bank, "args": (), "label": "custom/deutschebank", "prefix": "db:"},
+        {"fn": fetch_wells_fargo, "args": (), "label": "custom/wellsfargo", "prefix": "wf:"},
+        {"fn": fetch_nike, "args": (), "label": "custom/nike", "prefix": "nike:"},
+        {"fn": fetch_salesforce, "args": (), "label": "custom/salesforce", "prefix": "sf:"},
+        {"fn": fetch_sharechat, "args": (), "label": "custom/sharechat", "prefix": "share:"},
+        {"fn": fetch_infor, "args": (), "label": "custom/infor", "prefix": "inf:"},
+        {"fn": fetch_epam, "args": (), "label": "custom/epam", "prefix": "epam:"},
+        {"fn": fetch_apple, "args": (), "label": "custom/apple", "prefix": "apple:"},
+        {"fn": fetch_cult, "args": (), "label": "custom/curefit", "prefix": "cult:"},
+        {"fn": fetch_indiamart, "args": (), "label": "custom/indiamart", "prefix": "im:"},
+        {"fn": fetch_jio, "args": (), "label": "custom/jio", "prefix": "jio:"},
     ]
+    s += [{"fn": fetch_eightfold, "args": cfg, "label": f"ef/{cfg[0]}", "prefix": f"ef:{cfg[1]}:"}
+          for cfg in EIGHTFOLD]
+    s += [{"fn": fetch_phenom, "args": cfg, "label": f"ph/{cfg[0]}", "prefix": f"ph:{cfg[0]}:"}
+          for cfg in PHENOM]
+    s += [{"fn": fetch_job_feed, "args": (name, key, url), "label": f"custom/{key}", "prefix": f"{key}:",
+           "every_minutes": minutes} for name, key, url, minutes in JOB_FEEDS]
+    s += [{"fn": fetch_keka, "args": cfg, "label": f"kk/{cfg[0]}", "prefix": f"kk:{cfg[0]}:"}
+          for cfg in KEKA]
+    s += [{"fn": fetch_kula, "args": (k, n), "label": f"ku/{k}", "prefix": f"ku:{k}:"}
+          for k, n in KULA.items()]
+    s += [{"fn": fetch_ripplehire, "args": cfg, "label": f"rh/{cfg[0]}", "prefix": f"rh:{cfg[0]}:"}
+          for cfg in RIPPLEHIRE]
     return s
 
 
@@ -978,9 +1549,12 @@ def main():
     # Workday is slow and rate-limited: one thread, a few companies per run (least recently
     # fetched first). Everything else is fetched in parallel.
     wd_all = [s for s in sources if s["label"].startswith("wd2/")]
-    sr_cutoff = (datetime.now(timezone.utc) - timedelta(minutes=SMARTRECRUITERS_MINUTES)).isoformat()
-    others = [s for s in sources if not s["label"].startswith("wd2/")
-              and not (s["label"].startswith("sr/") and last_fetched.get(s["label"], "") > sr_cutoff)]
+    def read_recently(s):
+        wait = SMARTRECRUITERS_MINUTES if s["label"].startswith("sr/") else s.get("every_minutes", 0)
+        cutoff = (datetime.now(timezone.utc) - timedelta(minutes=wait)).isoformat()
+        return wait and last_fetched.get(s["label"], "") > cutoff
+
+    others = [s for s in sources if not s["label"].startswith("wd2/") and not read_recently(s)]
     wd_queue = sorted(wd_all, key=lambda s: last_fetched.get(s["label"], ""))
     with ThreadPoolExecutor(max_workers=7) as ex:
         wd_future = ex.submit(run_workday_batch, wd_queue, start + WORKDAY_BUDGET_SECONDS)
@@ -1004,7 +1578,7 @@ def main():
             continue
         fail_counts[label] = 0
         ok_labels.add(label)
-        if label.startswith(("wd2/", "sr/")):
+        if label.startswith(("wd2/", "sr/")) or src.get("every_minutes"):
             last_fetched[label] = datetime.now(timezone.utc).isoformat()
 
         for j in jobs:  # refresh "last seen" so active postings are never pruned
