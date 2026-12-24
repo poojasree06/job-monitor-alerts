@@ -2,22 +2,21 @@
 
 After this, the bot runs on GitHub every 15 minutes with your laptop off.
 
-## 1. Make your copy of the repo
+## 1. The repo
 
-1. Sign in to GitHub and open https://github.com/akhilsiraswal/job-monitor
-2. Click **Fork**, name it `job-monitor-alerts`, then click **Create fork**
+The bot lives at https://github.com/poojasree06/job-monitor-alerts
 
-The fork is public, so anyone can see the filters, the company list and which jobs were handled.
+It is public, so anyone can see the filters, the company list and which jobs were handled.
 Your Telegram token is not in it.
 
-## 2. Upload this folder
+## 2. Upload changes
 
-The files in this folder replace the ones in your fork. `.env` must never be uploaded; `.gitignore`
-already leaves it out.
+After changing files in this folder, commit and push them to the repo. `.env` must never be uploaded;
+`.gitignore` already leaves it out.
 
 ## 3. Add the Telegram details
 
-In your fork: **Settings → Secrets and variables → Actions → New repository secret**. Add two, copying
+In your repo: **Settings → Secrets and variables → Actions → New repository secret**. Add two, copying
 the values from the `.env` file in this folder (only the part after `=`):
 
 | Name | Value |
@@ -72,7 +71,7 @@ is wrong or the key doesn't include this repo.
 ## Good to know
 
 - **Stop alerts:** switch the cronjob off
-- **Change filters or companies:** edit `monitor.py` in your fork
+- **Change filters or companies:** edit `monitor.py` in your repo
 - **A key or token leaks:** delete the key in GitHub settings, or send `/revoke` to @BotFather
 - **GitHub's terms** say Actions is meant for software projects, so a personal alert bot is a grey area.
   If that becomes a problem, the same bot can run on a small server
