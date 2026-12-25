@@ -24,8 +24,8 @@ The companies it checks, and the ones it can't, are in [COMPANIES.md](COMPANIES.
 | `python monitor.py` | One real check: sends new matching jobs to Telegram |
 | `python -m unittest test_filters` | Tests the filter rules |
 
-The first real check of each company only records the jobs already open. Alerts start with the next
-new posting. `seen_jobs.json` remembers what was already handled; don't edit it.
+The first real check of each company also sends matching jobs posted in the last 2 days
+(`CATCH_UP_DAYS`), once. Older open jobs, and jobs without a date, are only recorded. `seen_jobs.json` remembers what was already handled; don't edit it.
 
 ## Changing things
 

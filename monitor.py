@@ -42,6 +42,8 @@ WORKDAY_DELAY = 2.5          # seconds between Workday requests
 SMARTRECRUITERS_MINUTES = 10 # skip SmartRecruiters if read this recently (so every normal run reads it)
 BACKFILL_EXISTING = False    # True: alert for matching roles that ALREADY exist when a company is
                              # first seen. False: silently record them, alert only on new postings.
+CATCH_UP_DAYS = 2            # once per company, also alert for matching jobs already open that were
+                             # posted at most this many days ago (0 = off). Jobs without a date don't count.
 MAX_DESC_FETCHES_PER_RUN = 150  # cap on description downloads per run; the rest wait for the next run
 
 # ---------- EXPERIENCE FILTER ----------
@@ -728,6 +730,21 @@ def posted_days(text: str):
     return int(m.group(1)) if m else None
 
 
+def job_age(job: dict, today: date):
+    """Days since the job was posted, or None when the company shows no readable date."""
+    text = " ".join((job.get("date") or "").split())
+    days = posted_days(text)
+    if days is not None:
+        return days
+    for value, fmt in ((text[:10], "%Y-%m-%d"), (text, "%B %d, %Y"), (text, "%b %d, %Y"),
+                       (text, "%d %b %Y"), (text, "%d %B %Y")):
+        try:
+            return max((today - datetime.strptime(value, fmt).date()).days, 0)
+        except ValueError:
+            pass
+    return None
+
+
 def fetch_workday(name, host, tenant, site):
     """Newest India jobs first, stopping once a whole page is older than WORKDAY_FRESH_DAYS."""
     url = f"https://{host}/wday/cxs/{tenant}/{site}/jobs"
@@ -1374,7 +1391,7 @@ def group_pending(pending: list) -> list:
 # ---------- STATE ----------
 def load_state(today: date) -> dict:
     empty = {"seen": {}, "baselined": [], "fail_counts": {}, "retries": {},
-             "last_fetched": {}, "initialized": False}
+             "last_fetched": {}, "caught_up": [], "initialized": False}
     if not os.path.exists(STATE_FILE):
         return empty
     with open(STATE_FILE, encoding="utf-8") as f:
@@ -1388,18 +1405,20 @@ def load_state(today: date) -> dict:
     data.setdefault("fail_counts", {})
     data.setdefault("retries", {})
     data.setdefault("last_fetched", {})
+    data.setdefault("caught_up", [])
     data.setdefault("initialized", True)
     return data
 
 
 def save_state(seen: dict, baselined: set, fail_counts: dict, retries: dict,
-               last_fetched: dict) -> None:
+               last_fetched: dict, caught_up: set) -> None:
     retries = {k: v for k, v in retries.items() if k not in seen}
     tmp = STATE_FILE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump({"seen": dict(sorted(seen.items())), "baselined": sorted(baselined),
                    "fail_counts": fail_counts, "retries": retries,
-                   "last_fetched": last_fetched, "initialized": True},
+                   "last_fetched": last_fetched, "caught_up": sorted(caught_up),
+                   "initialized": True},
                   f, indent=1)
     os.replace(tmp, STATE_FILE)  # atomic: never leaves a half-written state file
 
@@ -1544,6 +1563,7 @@ def main():
     seen, baselined = state["seen"], set(state["baselined"])
     fail_counts, retries = state["fail_counts"], state["retries"]
     last_fetched = state["last_fetched"]
+    caught_up = set(state["caught_up"])  # companies whose recent open jobs were already queued
 
     sources = build_sources()
     # Workday is slow and rate-limited: one thread, a few companies per run (least recently
@@ -1561,7 +1581,7 @@ def main():
         results = list(ex.map(run_source, others))
         results += wd_future.result()
 
-    pending, failed = [], []
+    pending, failed, candidates = [], [], []
     desc_fetches = 0
     ok_labels, rate_limited_hosts = set(), set()
     for src, jobs, err in results:
@@ -1584,17 +1604,29 @@ def main():
         for j in jobs:  # refresh "last seen" so active postings are never pruned
             if j["id"] in seen:
                 seen[j["id"]] = today_s
+        recent = set()
+        if CATCH_UP_DAYS and label not in caught_up:
+            for j in jobs:
+                age = job_age(j, today)
+                if age is not None and age <= CATCH_UP_DAYS:
+                    recent.add(j["id"])
+                    seen.pop(j["id"], None)  # forget it once, so it is handled like a new job
+            caught_up.add(label)
         new = [j for j in jobs if j["id"] not in seen]
 
         if label not in baselined and not BACKFILL_EXISTING:
             # first time we see this source: silently baseline it (no alert flood)
             for j in new:
-                seen[j["id"]] = today_s
-            baselined.add(label)
-            continue
+                if j["id"] not in recent:
+                    seen[j["id"]] = today_s
+            new = [j for j in new if j["id"] in recent]
         baselined.add(label)
+        candidates += new
 
-        for j in new:
+    if not first_run or BACKFILL_EXISTING:
+        # newest first, so a backlog never holds up fresh jobs. No date: it only just appeared
+        candidates.sort(key=lambda j: job_age(j, today) or 0)
+        for j in candidates:
             if title_skip_reason(j):
                 seen[j["id"]] = today_s
                 continue
@@ -1638,7 +1670,7 @@ def main():
     seen = {k: v for k, v in seen.items() if v >= cutoff or k.startswith(failed_prefixes)}
 
     if first_run and not BACKFILL_EXISTING:
-        save_state(seen, baselined, fail_counts, retries, last_fetched)
+        save_state(seen, baselined, fail_counts, retries, last_fetched, caught_up)
         send_telegram(f"Job monitor initialized. Tracking {len(seen)} existing roles "
                       f"across {len(sources) - len(failed)} companies.")
         return
@@ -1674,7 +1706,7 @@ def main():
             except Exception as e:
                 print(f"::warning::Telegram send failed: {redact(e)}")
 
-    save_state(seen, baselined, fail_counts, retries, last_fetched)
+    save_state(seen, baselined, fail_counts, retries, last_fetched, caught_up)
     print(f"Done. Sent {sent} alerts, {len(alerts) - sent} queued, {len(failed)} sources failed.")
     if failed and len(failed) == len(sources):
         raise SystemExit("All sources failed")

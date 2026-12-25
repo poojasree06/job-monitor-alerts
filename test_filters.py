@@ -1,5 +1,10 @@
 """Offline checks of the filter rules. Run: python -m unittest test_filters"""
+import json
+import os
+import tempfile
 import unittest
+from datetime import date, timedelta
+from unittest import mock
 
 import monitor
 from monitor import check_job, group_pending, keka_years, title_skip_reason, years_required
@@ -130,6 +135,69 @@ class WorkdayQueue(unittest.TestCase):
 
     def test_reads_a_limited_number_per_run(self):
         self.assertEqual(len(self.run_queue(["wd1"] * 50, set())), monitor.WORKDAY_PER_RUN)
+
+
+class CatchUp(unittest.TestCase):
+    """Whole runs of main() with one made-up company, and no network."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.state = os.path.join(folder.name, "seen.json")
+        self.sent = []
+        for name, value in {"STATE_FILE": self.state, "TELEGRAM_BOT_TOKEN": "x", "TELEGRAM_CHAT_ID": "1",
+                            "send_telegram": self.sent.append}.items():
+            p = mock.patch.object(monitor, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.object(monitor.time, "sleep")
+        p.start()
+        self.addCleanup(p.stop)
+
+    def posting(self, n, days):
+        day = "" if days is None else (date.today() - timedelta(days=days)).isoformat()
+        return {**job(f"Java Developer {n}", JAVA_DESC + str(n)), "id": f"gh:test:{n}", "date": day, "url": "u"}
+
+    def write_state(self, ids, baselined=("gh/test",)):
+        with open(self.state, "w") as f:
+            json.dump({"seen": {f"gh:test:{i}": date.today().isoformat() for i in ids},
+                       "baselined": list(baselined), "initialized": True}, f)
+
+    def run_main(self, jobs):
+        self.sent.clear()
+        src = {"fn": lambda: [dict(j) for j in jobs], "args": (), "label": "gh/test", "prefix": "gh:test:"}
+        with mock.patch.object(monitor, "build_sources", lambda: [src]):
+            monitor.main()
+        return [m.split("\n")[1].split()[-1] for m in self.sent if "\n" in m]
+
+    def test_recent_open_jobs_sent_once_newest_first(self):
+        jobs = [self.posting(1, 2), self.posting(2, 0), self.posting(3, 3), self.posting(4, None)]
+        self.write_state([1, 2, 3, 4])
+        self.assertEqual(self.run_main(jobs), ["2", "1"])
+        self.assertEqual(self.run_main(jobs), [])
+        self.assertEqual(self.run_main(jobs + [self.posting(5, 0)]), ["5"])
+
+    def test_company_read_for_the_first_time(self):
+        self.write_state([], baselined=())
+        self.assertEqual(self.run_main([self.posting(1, 1), self.posting(2, 9), self.posting(3, None)]), ["1"])
+
+    def test_brand_new_setup(self):
+        jobs = [self.posting(1, 1), self.posting(2, 9)]
+        self.assertEqual(self.run_main(jobs), [])
+        self.assertEqual(self.run_main(jobs), ["1"])
+
+    def test_backlog_continues_and_new_jobs_go_first(self):
+        jobs = [self.posting(i, 1) for i in range(30)]
+        self.write_state(range(30))
+        self.assertEqual(len(self.run_main(jobs)), monitor.MAX_ALERTS_PER_RUN)
+        again = self.run_main(jobs + [self.posting(99, 0)])
+        self.assertEqual((again[0], len(again)), ("99", 6))
+
+    def test_date_formats(self):
+        for text, age in [("2026-12-23", 2), ("2026-12-23T10:00:00+00:00", 2), ("December 24, 2026", 1),
+                          ("Dec 24, 2026", 1), ("24 Dec 2026", 1), ("Posted Today", 0), ("Posted Yesterday", 1),
+                          ("Posted 30+ Days Ago", 30), ("2026-12-26", 0), ("", None), ("soon", None)]:
+            self.assertEqual(monitor.job_age({"date": text}, date(2026, 12, 25)), age, text)
 
 
 if __name__ == "__main__":
