@@ -107,7 +107,13 @@ TOO_SENIOR_TITLE = re.compile(
 # Roles like "Remote - India" are still caught by "india".
 LOCATION_REGEX = re.compile(
     r"\b(india|bengaluru|bangalore|hyderabad|pune?|gurugram|gurgaon|chennai|noida|mumbai|delhi|"
-    r"kolkata|ahmedabad|kochi|coimbatore|thiruvananthapuram|trivandrum)\b",  # "pun" is Avalara's code for Pune
+    r"kolkata|ahmedabad|kochi|coimbatore|thiruvananthapuram|trivandrum|"  # "pun" is Avalara's code for Pune
+    r"cochin|jaipur|indore|chandigarh|mohali|panchkula|nagpur|thane|powai|faridabad|vadodara|gandhinagar|"
+    r"visakhapatnam|vizag|vijayawada|tirupati|secunderabad|mysore|mysuru|mangalore|mangaluru|madurai|"
+    r"bhubaneswar|lucknow|goa|"
+    # names also used in other countries (Punjab, Salem, Surat, Madras, NCR) are left out on purpose
+    r"maharashtra|karnataka|tamil\s+nadu|telangana|haryana|uttar\s+pradesh|andhra\s+pradesh|kerala|gujarat|"
+    r"rajasthan|west\s+bengal|odisha|madhya\s+pradesh)\b",
     re.I,
 )
 MULTI_LOCATION = re.compile(r"^\d+\s+locations?$", re.I)  # Workday shows "3 Locations"

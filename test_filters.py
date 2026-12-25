@@ -137,6 +137,17 @@ class WorkdayQueue(unittest.TestCase):
         self.assertEqual(len(self.run_queue(["wd1"] * 50, set())), monitor.WORKDAY_PER_RUN)
 
 
+class Locations(unittest.TestCase):
+    def test_anywhere_in_india(self):
+        for loc in ("Remote - India", "Chennai", "Navi Mumbai", "Greater Noida", "Gurgaon", "Jaipur", "Cochin",
+                    "Vizag", "Mysuru", "Thane", "Maharashtra", "Tamil Nadu"):
+            self.assertTrue(monitor.LOCATION_REGEX.search(loc), loc)
+
+    def test_other_countries(self):
+        for loc in ("Remote", "Remote - US", "Indianapolis, Indiana", "Lahore, Punjab", "Surat Thani", "Salem, Oregon"):
+            self.assertFalse(monitor.LOCATION_REGEX.search(loc), loc)
+
+
 class CatchUp(unittest.TestCase):
     """Whole runs of main() with one made-up company, and no network."""
 
