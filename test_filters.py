@@ -183,7 +183,7 @@ class CatchUp(unittest.TestCase):
 
     def test_recent_open_jobs_sent_once_newest_first(self):
         jobs = [self.posting(1, 2), self.posting(2, 0), self.posting(3, 3), self.posting(4, None)]
-        self.write_state([1, 2, 3, 4])
+        self.write_state([], baselined=())
         self.assertEqual(self.run_main(jobs), ["2", "1"])
         self.assertEqual(self.run_main(jobs), [])
         self.assertEqual(self.run_main(jobs + [self.posting(5, 0)]), ["5"])
@@ -199,10 +199,28 @@ class CatchUp(unittest.TestCase):
 
     def test_backlog_continues_and_new_jobs_go_first(self):
         jobs = [self.posting(i, 1) for i in range(30)]
-        self.write_state(range(30))
+        self.write_state([], baselined=())
         self.assertEqual(len(self.run_main(jobs)), monitor.MAX_ALERTS_PER_RUN)
         again = self.run_main(jobs + [self.posting(99, 0)])
         self.assertEqual((again[0], len(again)), ("99", 6))
+
+    def test_handled_jobs_are_never_sent_again(self):
+        self.write_state([1])
+        self.assertEqual(self.run_main([self.posting(1, 0), self.posting(2, 0)]), ["2"])
+
+    def test_city_added_later(self):
+        jobs = [{**self.posting(1, 9), "location": "Springfield"}]
+        for baselined in ((), ("gh/test",)):  # first read, and a job remembered by an older version
+            self.write_state([1] if baselined else [], baselined)
+            self.assertEqual(self.run_main(jobs), [])
+            with mock.patch.object(monitor, "LOCATION_REGEX", monitor.re.compile("springfield", monitor.re.I)):
+                self.assertEqual(self.run_main(jobs), ["1"])
+                self.assertEqual(self.run_main(jobs), [])
+
+    def test_edited_greenhouse_job_is_not_new(self):
+        reply = mock.Mock(json=lambda: {"jobs": [{"id": 1, "title": "Java Developer", "updated_at": "2026-12-24"}]})
+        with mock.patch.object(monitor.session, "get", lambda *a, **k: reply):
+            self.assertEqual(monitor.fetch_greenhouse("x", "X")[0]["date"], "")
 
     def test_date_formats(self):
         for text, age in [("2026-12-23", 2), ("2026-12-23T10:00:00+00:00", 2), ("December 24, 2026", 1),

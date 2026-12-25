@@ -42,7 +42,7 @@ WORKDAY_DELAY = 2.5          # seconds between Workday requests
 SMARTRECRUITERS_MINUTES = 10 # skip SmartRecruiters if read this recently (so every normal run reads it)
 BACKFILL_EXISTING = False    # True: alert for matching roles that ALREADY exist when a company is
                              # first seen. False: silently record them, alert only on new postings.
-CATCH_UP_DAYS = 2            # once per company, also alert for matching jobs already open that were
+CATCH_UP_DAYS = 2            # the first time a company is read, also alert for matching open jobs
                              # posted at most this many days ago (0 = off). Jobs without a date don't count.
 MAX_DESC_FETCHES_PER_RUN = 150  # cap on description downloads per run; the rest wait for the next run
 
@@ -607,7 +607,7 @@ def fetch_greenhouse(slug, name):
         "title": j.get("title") or "",
         "location": (j.get("location") or {}).get("name") or "Unknown",
         "url": j.get("absolute_url") or "",
-        "date": (j.get("first_published") or j.get("updated_at") or "")[:10],
+        "date": (j.get("first_published") or "")[:10],  # not updated_at: an edit doesn't make a job new
         "meta": ("gh", slug, j["id"]),
     } for j in r.json().get("jobs", [])]
 
@@ -1397,7 +1397,7 @@ def group_pending(pending: list) -> list:
 # ---------- STATE ----------
 def load_state(today: date) -> dict:
     empty = {"seen": {}, "baselined": [], "fail_counts": {}, "retries": {},
-             "last_fetched": {}, "caught_up": [], "initialized": False}
+             "last_fetched": {}, "initialized": False}
     if not os.path.exists(STATE_FILE):
         return empty
     with open(STATE_FILE, encoding="utf-8") as f:
@@ -1411,20 +1411,18 @@ def load_state(today: date) -> dict:
     data.setdefault("fail_counts", {})
     data.setdefault("retries", {})
     data.setdefault("last_fetched", {})
-    data.setdefault("caught_up", [])
     data.setdefault("initialized", True)
     return data
 
 
 def save_state(seen: dict, baselined: set, fail_counts: dict, retries: dict,
-               last_fetched: dict, caught_up: set) -> None:
+               last_fetched: dict) -> None:
     retries = {k: v for k, v in retries.items() if k not in seen}
     tmp = STATE_FILE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump({"seen": dict(sorted(seen.items())), "baselined": sorted(baselined),
                    "fail_counts": fail_counts, "retries": retries,
-                   "last_fetched": last_fetched, "caught_up": sorted(caught_up),
-                   "initialized": True},
+                   "last_fetched": last_fetched, "initialized": True},
                   f, indent=1)
     os.replace(tmp, STATE_FILE)  # atomic: never leaves a half-written state file
 
@@ -1569,7 +1567,6 @@ def main():
     seen, baselined = state["seen"], set(state["baselined"])
     fail_counts, retries = state["fail_counts"], state["retries"]
     last_fetched = state["last_fetched"]
-    caught_up = set(state["caught_up"])  # companies whose recent open jobs were already queued
 
     sources = build_sources()
     # Workday is slow and rate-limited: one thread, a few companies per run (least recently
@@ -1607,25 +1604,25 @@ def main():
         if label.startswith(("wd2/", "sr/")) or src.get("every_minutes"):
             last_fetched[label] = datetime.now(timezone.utc).isoformat()
 
-        for j in jobs:  # refresh "last seen" so active postings are never pruned
-            if j["id"] in seen:
+        # Jobs outside India are never remembered, so a city added to LOCATION_REGEX later still counts
+        abroad = {j["id"] for j in jobs if title_skip_reason(j) == "not in India"}
+        for j in jobs:
+            if j["id"] in abroad:
+                seen.pop(j["id"], None)
+            elif j["id"] in seen:  # refresh "last seen" so active postings are never pruned
                 seen[j["id"]] = today_s
-        recent = set()
-        if CATCH_UP_DAYS and label not in caught_up:
-            for j in jobs:
-                age = job_age(j, today)
-                if age is not None and age <= CATCH_UP_DAYS:
-                    recent.add(j["id"])
-                    seen.pop(j["id"], None)  # forget it once, so it is handled like a new job
-            caught_up.add(label)
-        new = [j for j in jobs if j["id"] not in seen]
+        new = [j for j in jobs if j["id"] not in seen and j["id"] not in abroad]
 
         if label not in baselined and not BACKFILL_EXISTING:
-            # first time we see this source: silently baseline it (no alert flood)
+            # first time we see this source: silently record all but the most recent jobs
+            recent = []
             for j in new:
-                if j["id"] not in recent:
+                age = job_age(j, today)
+                if CATCH_UP_DAYS and age is not None and age <= CATCH_UP_DAYS:
+                    recent.append(j)
+                else:
                     seen[j["id"]] = today_s
-            new = [j for j in new if j["id"] in recent]
+            new = recent
         baselined.add(label)
         candidates += new
 
@@ -1676,7 +1673,7 @@ def main():
     seen = {k: v for k, v in seen.items() if v >= cutoff or k.startswith(failed_prefixes)}
 
     if first_run and not BACKFILL_EXISTING:
-        save_state(seen, baselined, fail_counts, retries, last_fetched, caught_up)
+        save_state(seen, baselined, fail_counts, retries, last_fetched)
         send_telegram(f"Job monitor initialized. Tracking {len(seen)} existing roles "
                       f"across {len(sources) - len(failed)} companies.")
         return
@@ -1712,7 +1709,7 @@ def main():
             except Exception as e:
                 print(f"::warning::Telegram send failed: {redact(e)}")
 
-    save_state(seen, baselined, fail_counts, retries, last_fetched, caught_up)
+    save_state(seen, baselined, fail_counts, retries, last_fetched)
     print(f"Done. Sent {sent} alerts, {len(alerts) - sent} queued, {len(failed)} sources failed.")
     if failed and len(failed) == len(sources):
         raise SystemExit("All sources failed")
