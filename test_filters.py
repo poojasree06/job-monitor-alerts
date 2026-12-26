@@ -214,12 +214,22 @@ class CatchUp(unittest.TestCase):
         limit = monitor.MAX_AGE_DAYS
         jobs = [self.posting(1, 0), old, self.posting(3, limit + 1), self.posting(4, limit), self.posting(5, None)]
         with mock.patch.object(monitor, "date", mock.Mock(today=lambda: date(2026, 12, 26))):
-            jobs[2]["date"], jobs[3]["date"] = "2026-12-18", "2026-12-19"
+            jobs[2]["date"], jobs[3]["date"] = "2026-12-22", "2026-12-23"
             self.assertEqual(sorted(self.run_main(jobs)), ["4", "5"])
             self.assertEqual(self.run_main(jobs), [])
 
+    def test_date_shown_only_on_the_job_page(self):
+        def read_page(j):
+            j["date"] = "2026-07-06" if j["id"].endswith("2") else date.today().isoformat()
+            return JAVA_DESC + j["id"]
+        jobs = [{k: v for k, v in self.posting(n, None).items() if k != "desc"} for n in (2, 3)]
+        self.write_state([1])
+        with mock.patch.object(monitor, "fetch_description", read_page):
+            self.assertEqual(self.run_main(jobs), ["3"])
+            self.assertEqual(self.run_main(jobs), [])
+
     def test_city_added_later(self):
-        jobs = [{**self.posting(1, 5), "location": "Springfield"}]
+        jobs = [{**self.posting(1, 3), "location": "Springfield"}]
         for baselined in ((), ("gh/test",)):  # first read, and a job remembered by an older version
             self.write_state([1] if baselined else [], baselined)
             self.assertEqual(self.run_main(jobs), [])

@@ -26,7 +26,7 @@ The companies it checks, and the ones it can't, are in [COMPANIES.md](COMPANIES.
 
 The first real check of each company also sends matching jobs posted in the last 2 days
 (`CATCH_UP_DAYS`), once. Older open jobs, and jobs without a date, are only recorded.
-After that, a job that newly shows up is sent unless it was posted more than 7 days ago (`MAX_AGE_DAYS`).
+After that, a job that newly shows up is sent unless it was posted more than 3 days ago (`MAX_AGE_DAYS`).
 `seen_jobs.json` remembers what was already handled; don't edit it.
 
 ## Changing things
