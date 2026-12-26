@@ -54,6 +54,34 @@ class Java(unittest.TestCase):
         self.assertEqual(decide("Software Engineer", "Experience in Java, Python or Go.")[0], "ok")
 
 
+class Frontend(unittest.TestCase):
+    REACT = "Build web pages in React. 1-3 years of experience."
+
+    def test_accepted(self):
+        for t in ["Frontend Developer", "Front-End Engineer II", "Front End Developer", "Software Engineer, Frontend",
+                  "UI Developer", "UI/UX Developer", "Web Developer", "JavaScript Developer", "SDE_Frontend_2"]:
+            self.assertEqual(decide(t, self.REACT), ("ok", "1-3 years"), t)
+        for t in ["React Developer", "ReactJS Developer", "React.js Engineer", "Next.js Developer",
+                  "Full Stack Developer (React/Node)"]:
+            self.assertEqual(decide(t, "1-3 years of experience.")[0], "ok", t)
+
+    def test_skipped(self):
+        for t in ["Senior Frontend Engineer", "Lead React Developer", "Frontend Intern", "React Native Developer",
+                  "Angular Frontend Developer", "UI/UX Designer", "Frontend Engineer - Mobile"]:
+            self.assertEqual(decide(t, self.REACT)[0], "skip", t)
+        self.assertEqual(decide("Frontend Developer", self.REACT.replace("1-3", "5+"))[0], "skip")
+
+    def test_description_must_name_react_or_next(self):
+        for desc in ("Reactjs", "React.js", "NextJS", "Next.js", "HTML, CSS, React"):
+            self.assertEqual(decide("Frontend Developer", desc)[0], "ok", desc)
+        for desc in ("Angular and Java", "You react quickly", "React to incidents", "React Native", "next steps"):
+            self.assertEqual(decide("Frontend Developer", desc), ("skip", "no React in description"), desc)
+
+    def test_other_titles_still_need_java(self):
+        self.assertEqual(decide("Software Engineer", self.REACT), ("skip", "no Java in description"))
+        self.assertEqual(decide("Java Frontend Developer")[0], "ok")
+
+
 class Years(unittest.TestCase):
     def check(self, text, expected):
         self.assertEqual(decide("Java Developer", JAVA_DESC + text), expected, text)

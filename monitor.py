@@ -84,11 +84,19 @@ GENERAL_ROLE_REGEX = re.compile(
     r"\b(?:programmer|software|technology|systems?|applications?)\s+(?:programmer\s+)?analyst\b|"
     # just "Engineer", "Developer 2" or "Analyst - ...", with nothing before it to say which kind
     r"^\s*(?:(?:associate|junior|jr\.?)\s+)?(?:engineer|developer|analyst)\s*(?:$|[-–—,(|/:]|[1-3]\b|i{1,3}\b)", re.I)
+# Frontend titles: alerted when the title or description names React or Next.js
+FRONTEND_TITLE = re.compile(
+    r"front[\s-]?end|\breact(?:\.?\s?js)?\b(?!\s*native)|\bnext\.?js\b|"
+    r"\b(?:ui|ui\s*/\s*ux|web|javascript|typescript)\s+(?:software\s+)?(?:engineer|developer)\b", re.I)
+# Not React Native, and not the everyday word: "react quickly", "React to incidents"
+REACT_REGEX = re.compile(
+    r"\b(?:(?i:react\.?\s?js|next\.?\s?js)|(?:React|REACT)(?!\s*(?i:native|to|quickly)\b))\b")
+OTHER_FRAMEWORK = re.compile(r"\b(?:angular|vue)(?:\.?js)?\b", re.I)
 # Other specialisms: skipped unless the title also names Java
 OTHER_STACK_REGEX = re.compile(
     r"\b(?:python|django|golang|ruby|php|\.net|ai|ml|genai|llm|machine\s+learning|"
     r"data\s+(?:analyst|engineer|scientist)|databricks|sre|site\s+reliability|devops|"
-    r"front[\s-]?end|android|ios|mobile|embedded|firmware)\b", re.I)
+    r"android|ios|mobile|react\s*native|embedded|firmware)\b", re.I)
 EXCLUDE_REGEX = re.compile(
     r"\b(sales|account\s+executive|marketing|recruit\w*|counsel|legal|payroll|"
     r"customer\s+success|solutions?\s+(architect|consultant)|"
@@ -436,7 +444,7 @@ def title_skip_reason(job: dict):
         return None
     if OTHER_STACK_REGEX.search(title):
         return "other specialism"
-    if not GENERAL_ROLE_REGEX.search(title):
+    if not GENERAL_ROLE_REGEX.search(title) and not FRONTEND_TITLE.search(title):
         return "not a software role"
     return None
 
@@ -456,6 +464,22 @@ def java_match(title: str, desc: str):
     if m:
         return f"{m.group(0)} in description"
     return None
+
+
+def is_frontend(title: str) -> bool:
+    """A frontend title that doesn't also name Java (those follow the Java rule)."""
+    return bool(FRONTEND_TITLE.search(title)) and not JAVA_REGEX.search(title)
+
+
+def react_match(title: str, desc: str):
+    """What made a frontend job a React or Next.js job, or None to skip it."""
+    m = REACT_REGEX.search(title)
+    if m:
+        return f"{m.group(0)} in title"
+    if OTHER_FRAMEWORK.search(title):  # an Angular job that only mentions React in passing
+        return None
+    m = REACT_REGEX.search(desc or "")
+    return f"{m.group(0)} in description" if m else None
 
 
 def fetch_description(job: dict) -> str:
@@ -577,9 +601,10 @@ def check_job(job: dict):
     if job.get("in_india") is False:
         return "skip", "not in India"
     title = job["title"].replace("_", " ")  # some companies write "Dev_Java_2 to 4yrs"
-    match = java_match(title, desc)
+    frontend = is_frontend(title)
+    match = react_match(title, desc) if frontend else java_match(title, desc)
     if match is None:
-        return "skip", "no Java in description"
+        return "skip", "no React in description" if frontend else "no Java in description"
     job["match"] = match
     rng = years_in_title(title) or years_required(desc)
     if rng is None:

@@ -1,6 +1,6 @@
 # Company Alerts 
 
-Checks company job boards directly and sends new Java jobs to Telegram.
+Checks company job boards directly and sends new Java and React jobs to Telegram.
 
 The companies it checks, and the ones it can't, are in [COMPANIES.md](COMPANIES.md).
 
@@ -8,11 +8,13 @@ The companies it checks, and the ones it can't, are in [COMPANIES.md](COMPANIES.
 
 - **Role:** Java or Spring Boot in the title, or a general title (Software Engineer, Backend, SDE,
   Full Stack, Platform Engineer, Application Developer) whose description mentions Java
+- **Frontend:** React or Next.js in the title, or a frontend title (Frontend, UI, Web, JavaScript or
+  TypeScript developer) whose description mentions React or Next.js
 - **Place:** India
 - **Experience:** 1 to 3 years. Jobs asking for 3 or more are marked "stretch", and jobs that don't
   say are marked "not specified"
 - **Skipped:** senior, lead, staff, manager and AVP titles; internships and fresher programmes;
-  QA, data, ML, mobile, frontend and DevOps roles
+  QA, data, ML, mobile and DevOps roles
 
 ## Commands
 
@@ -37,6 +39,7 @@ Everything is near the top of `monitor.py`:
 |---|---|
 | `MIN_YEARS`, `MAX_YEARS`, `STRETCH_YEARS` | Your experience range |
 | `java_match` | Decides whether a job counts as a Java job |
+| `react_match`, `FRONTEND_TITLE` | Decide whether a job counts as a React or Next.js job |
 | `TOO_SENIOR_TITLE`, `JUNIOR_TITLE`, `OTHER_STACK_REGEX` | Titles to skip |
 | `GREENHOUSE`, `LEVER`, `ASHBY`, `SMARTRECRUITERS`, `WORKDAY`, `ORACLE`, `EIGHTFOLD`, `PHENOM`, `JOB_FEEDS`, `KEKA`, `KULA`, `RIPPLEHIRE` | The companies |
 
