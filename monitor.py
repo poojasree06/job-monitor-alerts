@@ -5,11 +5,11 @@ import os
 import re
 import sys
 import time
-from urllib.parse import quote
-from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor
-from email.utils import parsedate_to_datetime
 from datetime import date, datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from functools import lru_cache
+from urllib.parse import quote
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -32,7 +32,7 @@ PRUNE_AFTER_DAYS = 45        # forget job IDs not seen in any successful fetch f
 WORKDAY_MAX_JOBS = 100       # max postings read per Workday company (20 per page, newest first)
 MAX_AGE_DAYS = 7             # jobs posted longer ago than this are never alerted, even if they only now
                              # showed up. Jobs without a date are still alerted.
-EIGHTFOLD_MAX_JOBS = 400      # max India postings read per Eightfold company
+EIGHTFOLD_MAX_JOBS = 400     # max India postings read per Eightfold company
 ORACLE_MAX_JOBS = 100        # max postings read per Oracle company (newest first)
 RUN_BUDGET_SECONDS = 420     # after this, no new job-description downloads (rest wait for next run)
 WORKDAY_BUDGET_SECONDS = 240 # max time spent listing Workday companies per run
@@ -42,14 +42,13 @@ WORKDAY_MAX_BUSY = 3         # stop reading Workday for this run after this many
 WORKDAY_FILTER_DAYS = 7      # remember each Workday site's India filter this long, which halves the requests
 WORKDAY_DELAY = 2.5          # seconds between Workday requests
 CATCH_UP_DAYS = 2            # the first time a company is read, also alert for matching open jobs
-                             # posted at most this many days ago (0 = off). Jobs without a date don't count.
+                             # posted at most this many days ago. Jobs without a date don't count.
 MAX_DESC_FETCHES_PER_RUN = 150  # cap on description downloads per run; the rest wait for the next run
 
 # ---------- EXPERIENCE FILTER ----------
 MIN_YEARS = 1          # skip jobs whose MAXIMUM stated experience is below this ("0-2 years" still passes)
 MAX_YEARS = 3          # skip jobs whose MINIMUM stated experience is above this (99 = no limit)
 STRETCH_YEARS = 3      # jobs asking for at least this many years are marked "stretch"
-ALLOW_UNKNOWN = True   # True: still alert when the posting doesn't state years of experience
 
 # ---------- HTTP session with retries ----------
 session = requests.Session()
@@ -78,12 +77,13 @@ wd_session.mount("https://", HTTPAdapter(max_retries=Retry(
 class RateLimited(Exception):
     """The site answered 429 repeatedly. Not a real failure: try again next run."""
 
+
 # ---------- FILTERS (regex, word-boundary aware) ----------
 # A job is sent when its title is in SOFTWARE_TITLE and not in SKIP_TITLE. Skills don't matter.
 SOFTWARE_TITLE = re.compile(
     r"\b(?:engineer|engr|engineering|developer|programmer|sde|swe|sre|devops|java|react|full[\s-]?stack|"
-    r"back[\s-]?end|front[\s-]?end|(?:data|applied)\s+scientist|mts|members?,?\s+(?:of\s+)?(?:the\s+)?tech(?:nical)?\s+staff)\b|"
-    r"\bmember,\s*tech\b(?!\s*ops)", re.I)
+    r"back[\s-]?end|front[\s-]?end|(?:data|applied)\s+scientist|mts|"
+    r"members?,?\s+(?:of\s+)?(?:the\s+)?tech(?:nical)?\s+staff)\b|\bmember,\s*tech\b(?!\s*ops)", re.I)
 SKIP_TITLE = {
     "senior title": re.compile(
         r"\b(?:senior|sr|principal|distinguished|director|vice\s+president|a?vp|head|fellow|lead|leader|manager|"
@@ -92,17 +92,20 @@ SKIP_TITLE = {
         r"\b(?:intern|internship|trainee|graduate|fresher|apprentice|new\s+grad|college\s+grad|campus)\b", re.I),
     "not a software role": re.compile(
         # another kind of engineer
-        r"\b(?:qa|quality|assurance|test|testing|validation|support|sales|marketing|solutions?|success|experience|field|"
-        r"services?|hardware|mechanical|electrical|electronics?|civil|manufacturing|industrial|chemical|process|"
+        r"\b(?:qa|quality|assurance|test|testing|validation|support|sales|marketing|solutions?|success|experience|"
+        r"field|services?|hardware|mechanical|electrical|electronics?|civil|manufacturing|industrial|chemical|process|"
         r"calibration|safety|ecad|analog|business)\s+(?:engineer|engineering|developer)\b|"
         r"\b(?:qa|sdet|tester|in\s+test|engineer,?\s+test|plc|"
         # IT and network engineers ("IT" in capitals), but not "IT Software Engineer"
-        r"network(?:ing)?\s+(?:security\s+|system\s+)?engineer|(?-i:IT)\s+(?:(?!software)[\w&/-]+\s+){0,4}engineer|engineer\s+(?-i:IT)|"
+        r"network(?:ing)?\s+(?:security\s+|system\s+)?engineer|(?-i:IT)\s+(?:(?!software)[\w&/-]+\s+){0,4}engineer|"
+        r"engineer\s+(?-i:IT)|"
         # another job that only mentions engineering
-        r"recruit\w*|counsel|account\s+executive|designer|consultant|partner|advocate|relations|learning\s+(?:&|and))(?!\w)", re.I),
+        r"recruit\w*|counsel|account\s+executive|designer|consultant|partner|advocate|relations|"
+        r"learning\s+(?:&|and))(?!\w)", re.I),
 }
 # Only to show in the alert which of these skills the job mentions
-MY_SKILLS = re.compile(r"\b(?:java\s?script|java|spring\s?boot|type\s?script|react(?:\.?js)?(?!\s+(?:to|native))|next\.?js|html|css)\b", re.I)
+MY_SKILLS = re.compile(
+    r"\b(?:java\s?script|java|spring\s?boot|type\s?script|react(?:\.?js)?(?!\s+(?:to|native))|next\.?js|html|css)\b", re.I)
 
 # NOTE: "remote" is intentionally NOT here: it matches "Remote - US", "Remote - Germany", etc.
 # Roles like "Remote - India" are still caught by "india".
@@ -332,11 +335,10 @@ ORACLE = [
     ("JP Morgan", "jpmc.fa.oraclecloud.com", "CX_1001"),
     ("Texas Instruments", "edbz.fa.us2.oraclecloud.com", "CX"),
     ("Akamai", "fa-extu-saasfaprod1.fa.ocs.oraclecloud.com", "CX_1"),
-    ("NI", "hdjq.fa.us2.oraclecloud.com", "CX_1"),
     ("DP World", "ehpv.fa.em2.oraclecloud.com", "CX_1"),
     ("EXL", "fa-ewjt-saasfaprod1.fa.ocs.oraclecloud.com", "CX_2"),
     ("Kotak Mahindra Bank", "hcbt.fa.em2.oraclecloud.com", "CX"),
-    ("Emerson", "hdjq.fa.us2.oraclecloud.com", "CX_1"),
+    ("Emerson", "hdjq.fa.us2.oraclecloud.com", "CX_1"),  # also NI
     ("Icertis", "iaaviz.fa.ocs.oraclecloud.com", "Jobs-at-Icertis"),
     ("Zensar", "fa-etvl-saasfaprod1.fa.ocs.oraclecloud.com", "CX_1"),
 ]
@@ -542,7 +544,7 @@ def check_job(job: dict):
     job["match"] = ", ".join(skills.values()) or "none of my skills mentioned"
     rng = years_in_title(title) or years_required(desc)
     if rng is None:
-        return ("ok", "not specified") if ALLOW_UNKNOWN else ("skip", "years not specified")
+        return "ok", "not specified"
     lo, hi = rng
     label = f"{lo}-{hi} years" if hi != lo else f"{lo}+ years"
     if lo > MAX_YEARS or (hi < MIN_YEARS and hi != lo):  # "0+ years" is open-ended, so it passes
@@ -1326,9 +1328,8 @@ def format_job(job: dict) -> str:
     loc_text = ", ".join(locs[:3]) + (f" +{len(locs) - 3} more" if len(locs) > 3 else "")
     lines = [f"<b>{e(job['company'])}</b>", e(job["title"]),
              f"Location: {e(loc_text)}",
-             f"Experience: {e(job.get('exp', 'not specified'))}"]
-    if job.get("match"):
-        lines.append(f"My skills: {e(job['match'])}")
+             f"Experience: {e(job['exp'])}",
+             f"My skills: {e(job['match'])}"]
     if job.get("date"):
         lines.append(f"Date: {e(job['date'])}")
     lines.append(f"<a href=\"{html.escape(job['url'], quote=True)}\">Apply here</a>")
@@ -1350,71 +1351,65 @@ def group_pending(pending: list) -> list:
 
 # ---------- STATE ----------
 def load_state() -> dict:
-    empty = {"seen": {}, "baselined": [], "fail_counts": {}, "retries": {},
+    state = {"seen": {}, "baselined": [], "fail_counts": {}, "retries": {},
              "last_fetched": {}, "workday_filters": {}, "initialized": False}
-    if not os.path.exists(STATE_FILE):
-        return empty
-    with open(STATE_FILE, encoding="utf-8") as f:
-        data = json.load(f)
-    return {**empty, **data}
+    if os.path.exists(STATE_FILE):
+        with open(STATE_FILE, encoding="utf-8") as f:
+            state.update(json.load(f))
+    return state
 
 
-def save_state(seen: dict, baselined: set, fail_counts: dict, retries: dict,
-               last_fetched: dict) -> None:
-    retries = {k: v for k, v in retries.items() if k not in seen}
+def save_state(state: dict) -> None:
+    seen = state["seen"]
+    state = {**state, "seen": dict(sorted(seen.items())), "baselined": sorted(state["baselined"]),
+             "retries": {k: v for k, v in state["retries"].items() if k not in seen}, "initialized": True}
     tmp = STATE_FILE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"seen": dict(sorted(seen.items())), "baselined": sorted(baselined),
-                   "fail_counts": fail_counts, "retries": retries,
-                   "last_fetched": last_fetched, "workday_filters": workday_filters, "initialized": True},
-                  f, indent=1)
+        json.dump(state, f, indent=1)
     os.replace(tmp, STATE_FILE)  # atomic: never leaves a half-written state file
 
 
 # ---------- SOURCES ----------
 def build_sources() -> list:
-    s = []
-    s += [{"fn": fetch_greenhouse, "args": (k, n), "label": f"gh/{k}", "prefix": f"gh:{k}:"}
-          for k, n in GREENHOUSE.items()]
-    s += [{"fn": fetch_lever, "args": (k, n), "label": f"lv/{k}", "prefix": f"lv:{k}:"}
-          for k, n in LEVER.items()]
-    s += [{"fn": fetch_ashby, "args": (k, n), "label": f"as/{k}", "prefix": f"as:{k}:"}
-          for k, n in ASHBY.items()]
-    s += [{"fn": fetch_smartrecruiters, "args": (k, n), "label": f"sr/{k}", "prefix": f"sr:{k}:"}
-          for k, n in SMARTRECRUITERS.items()]
-    s += [{"fn": fetch_workday, "args": cfg, "label": f"wd2/{cfg[0]}", "prefix": f"wd:{cfg[2]}:"}
-          for cfg in WORKDAY]
-    s += [{"fn": fetch_oracle, "args": cfg, "label": f"oc/{cfg[0]}", "prefix": f"oc:{cfg[1]}:"}
-          for cfg in ORACLE]
-    s += [
-        {"fn": fetch_amazon, "args": (), "label": "custom/amazon", "prefix": "amz:"},
-        {"fn": fetch_deshaw, "args": (), "label": "custom/deshaw", "prefix": "des:"},
-        {"fn": fetch_cloudflare, "args": (), "label": "gh/cloudflare", "prefix": "gh:cloudflare:"},
-        {"fn": fetch_deutsche_bank, "args": (), "label": "custom/deutschebank", "prefix": "db:"},
-        {"fn": fetch_wells_fargo, "args": (), "label": "custom/wellsfargo", "prefix": "wf:"},
-        {"fn": fetch_nike, "args": (), "label": "custom/nike", "prefix": "nike:"},
-        {"fn": fetch_salesforce, "args": (), "label": "custom/salesforce", "prefix": "sf:"},
-        {"fn": fetch_sharechat, "args": (), "label": "custom/sharechat", "prefix": "share:"},
-        {"fn": fetch_infor, "args": (), "label": "custom/infor", "prefix": "inf:"},
-        {"fn": fetch_epam, "args": (), "label": "custom/epam", "prefix": "epam:"},
-        {"fn": fetch_apple, "args": (), "label": "custom/apple", "prefix": "apple:"},
-        {"fn": fetch_cult, "args": (), "label": "custom/curefit", "prefix": "cult:"},
-        {"fn": fetch_indiamart, "args": (), "label": "custom/indiamart", "prefix": "im:"},
-        {"fn": fetch_jio, "args": (), "label": "custom/jio", "prefix": "jio:"},
-    ]
-    s += [{"fn": fetch_eightfold, "args": cfg, "label": f"ef/{cfg[0]}", "prefix": f"ef:{cfg[1]}:"}
-          for cfg in EIGHTFOLD]
-    s += [{"fn": fetch_phenom, "args": cfg, "label": f"ph/{cfg[0]}", "prefix": f"ph:{cfg[0]}:"}
-          for cfg in PHENOM]
-    s += [{"fn": fetch_job_feed, "args": (name, key, url), "label": f"custom/{key}", "prefix": f"{key}:",
-           "every_minutes": minutes} for name, key, url, minutes in JOB_FEEDS]
-    s += [{"fn": fetch_keka, "args": cfg, "label": f"kk/{cfg[0]}", "prefix": f"kk:{cfg[0]}:"}
-          for cfg in KEKA]
-    s += [{"fn": fetch_kula, "args": (k, n), "label": f"ku/{k}", "prefix": f"ku:{k}:"}
-          for k, n in KULA.items()]
-    s += [{"fn": fetch_ripplehire, "args": cfg, "label": f"rh/{cfg[0]}", "prefix": f"rh:{cfg[0]}:"}
-          for cfg in RIPPLEHIRE]
-    return s
+    """Every company to read. "label" names it in the saved state and "prefix" starts its job IDs:
+    changing either makes the bot treat the company or its jobs as new."""
+    def source(fn, args, label, prefix, **extra):
+        return {"fn": fn, "args": args, "label": label, "prefix": f"{prefix}:", **extra}
+
+    sources = []
+    for fn, key, companies in ((fetch_greenhouse, "gh", GREENHOUSE), (fetch_lever, "lv", LEVER),
+                               (fetch_ashby, "as", ASHBY), (fetch_smartrecruiters, "sr", SMARTRECRUITERS),
+                               (fetch_kula, "ku", KULA)):
+        sources += [source(fn, (slug, name), f"{key}/{slug}", f"{key}:{slug}") for slug, name in companies.items()]
+    # (reader, key, companies, which column starts the job IDs)
+    for fn, key, companies, column in ((fetch_oracle, "oc", ORACLE, 1), (fetch_eightfold, "ef", EIGHTFOLD, 1),
+                                       (fetch_phenom, "ph", PHENOM, 0), (fetch_keka, "kk", KEKA, 0),
+                                       (fetch_ripplehire, "rh", RIPPLEHIRE, 0)):
+        sources += [source(fn, c, f"{key}/{c[0]}", f"{key}:{c[column]}") for c in companies]
+    sources += [source(fetch_workday, c, f"wd2/{c[0]}", f"wd:{c[2]}") for c in WORKDAY]
+    sources += [source(fetch_job_feed, (name, key, url), f"custom/{key}", key, every_minutes=minutes)
+                for name, key, url, minutes in JOB_FEEDS]
+    sources += [source(fn, (), label, prefix) for fn, label, prefix in (
+        (fetch_amazon, "custom/amazon", "amz"),
+        (fetch_deshaw, "custom/deshaw", "des"),
+        (fetch_cloudflare, "gh/cloudflare", "gh:cloudflare"),
+        (fetch_deutsche_bank, "custom/deutschebank", "db"),
+        (fetch_wells_fargo, "custom/wellsfargo", "wf"),
+        (fetch_nike, "custom/nike", "nike"),
+        (fetch_salesforce, "custom/salesforce", "sf"),
+        (fetch_sharechat, "custom/sharechat", "share"),
+        (fetch_infor, "custom/infor", "inf"),
+        (fetch_epam, "custom/epam", "epam"),
+        (fetch_apple, "custom/apple", "apple"),
+        (fetch_cult, "custom/curefit", "cult"),
+        (fetch_indiamart, "custom/indiamart", "im"),
+        (fetch_jio, "custom/jio", "jio"),
+    )]
+    return sources
+
+
+def is_workday(src: dict) -> bool:
+    return src["label"].startswith("wd2/")
 
 
 def run_source(src: dict):
@@ -1452,7 +1447,7 @@ def run_workday_batch(queue: list, deadline: float) -> list:
 
 
 def dry_run_source(src):
-    """Reads one company and decides on every job. Returns (jobs, error)."""
+    """Reads one company and decides on every job. Returns (company, jobs, error)."""
     src, jobs, err = run_source(src)
     for j in jobs or []:
         reason = title_skip_reason(j)
@@ -1464,11 +1459,8 @@ def dry_run():
     """Checks every company once and prints what would match among the newest open jobs.
     Sends nothing and does not touch seen_jobs.json. All decisions go to DRY_RUN_FILE."""
     sources = build_sources()
-    workday = [s for s in sources if s["label"].startswith("wd2/")]
-    others = [s for s in sources if not s["label"].startswith("wd2/")]
     with ThreadPoolExecutor(8) as ex, ThreadPoolExecutor(5) as wd_ex:
-        futures = [ex.submit(dry_run_source, s) for s in others]
-        futures += [wd_ex.submit(dry_run_source, s) for s in workday]
+        futures = [(wd_ex if is_workday(s) else ex).submit(dry_run_source, s) for s in sources]
         results = [f.result() for f in futures]
 
     decisions, reasons, matched = [], {}, []
@@ -1500,160 +1492,164 @@ def dry_run():
         json.dump(decisions, f, indent=1, ensure_ascii=False)
 
 
-def main():
-    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
-        raise SystemExit("Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID, or test with --dry-run")
-    start = time.monotonic()
-    today = date.today()
-    today_s = today.isoformat()
-    state = load_state()
-    first_run = not state["initialized"]
-    seen, baselined = state["seen"], set(state["baselined"])
-    fail_counts, retries = state["fail_counts"], state["retries"]
-    last_fetched = state["last_fetched"]
-    workday_filters.clear()
-    workday_filters.update(state["workday_filters"])
+def now_s() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
-    sources = build_sources()
-    # Workday is slow and rate-limited: one thread, a few companies per run (least recently
-    # fetched first). Everything else is fetched in parallel.
-    wd_all = [s for s in sources if s["label"].startswith("wd2/")]
+
+def too_old(job: dict, today: date) -> bool:
+    return (job_age(job, today) or 0) > MAX_AGE_DAYS
+
+
+def is_recent(job: dict, today: date) -> bool:
+    age = job_age(job, today)
+    return age is not None and age <= CATCH_UP_DAYS
+
+
+def read_companies(sources: list, last_fetched: dict, start: float) -> list:
+    """Reads this run's companies. Returns [(source, jobs, error)].
+    Workday is slow and rate-limited: one thread, a few companies per run (least recently read
+    first). Everything else is read in parallel."""
     def read_recently(s):
         wait = s.get("every_minutes", 0)
         cutoff = (datetime.now(timezone.utc) - timedelta(minutes=wait)).isoformat()
         return wait and last_fetched.get(s["label"], "") > cutoff
 
-    others = [s for s in sources if not s["label"].startswith("wd2/") and not read_recently(s)]
-    wd_queue = sorted(wd_all, key=lambda s: last_fetched.get(s["label"], ""))
+    others = [s for s in sources if not is_workday(s) and not read_recently(s)]
+    workday = sorted(filter(is_workday, sources), key=lambda s: last_fetched.get(s["label"], ""))
     with ThreadPoolExecutor(max_workers=7) as ex:
-        wd_future = ex.submit(run_workday_batch, wd_queue, start + WORKDAY_BUDGET_SECONDS)
-        results = list(ex.map(run_source, others))
-        results += wd_future.result()
+        wd_future = ex.submit(run_workday_batch, workday, start + WORKDAY_BUDGET_SECONDS)
+        return list(ex.map(run_source, others)) + wd_future.result()
 
-    pending, failed, candidates = [], [], []
-    desc_fetches = 0
-    ok_labels, rate_limited_hosts = set(), set()
+
+def find_new_jobs(results: list, state: dict, today: date):
+    """Compares what was read with what was already handled. Returns (new jobs, sources that failed)."""
+    seen, fail_counts, last_fetched = state["seen"], state["fail_counts"], state["last_fetched"]
+    new_jobs, failed = [], []
     for src, jobs, err in results:
         label = src["label"]
         if isinstance(err, RateLimited):  # not a failure: goes to the back of the queue
             print(f"::notice::{label} rate-limited by Workday, will retry later")
-            last_fetched[label] = datetime.now(timezone.utc).isoformat()
+            last_fetched[label] = now_s()
             continue
         if err is not None:
             failed.append(src)
             fail_counts[label] = fail_counts.get(label, 0) + 1
-            if label.startswith("wd2/") and fail_counts[label] >= FAIL_ALERT_AFTER:
+            if is_workday(src) and fail_counts[label] >= FAIL_ALERT_AFTER:
                 # keeps failing: back of the queue, so it doesn't use up the others' turns
-                last_fetched[label] = datetime.now(timezone.utc).isoformat()
+                last_fetched[label] = now_s()
             print(f"::warning::{label} failed ({fail_counts[label]} in a row): "
                   f"{type(err).__name__}: {redact(err)}")
             continue
         fail_counts[label] = 0
-        ok_labels.add(label)
-        if label.startswith("wd2/") or src.get("every_minutes"):
-            last_fetched[label] = datetime.now(timezone.utc).isoformat()
+        if is_workday(src) or src.get("every_minutes"):
+            last_fetched[label] = now_s()
 
-        # Jobs outside India are never remembered, so a city added to LOCATION_REGEX later still counts
-        abroad = {j["id"] for j in jobs if title_skip_reason(j) == "not in India"}
+        first_read = label not in state["baselined"]
         for j in jobs:
-            if j["id"] in abroad:
+            if title_skip_reason(j) == "not in India":
+                # never remembered, so a city added to LOCATION_REGEX later still counts
                 seen.pop(j["id"], None)
             elif j["id"] in seen:  # refresh "last seen" so active postings are never pruned
-                seen[j["id"]] = today_s
-        new = [j for j in jobs if j["id"] not in seen and j["id"] not in abroad]
+                seen[j["id"]] = today.isoformat()
+            elif first_read and not is_recent(j, today):
+                seen[j["id"]] = today.isoformat()  # open before the bot knew this company
+            else:
+                new_jobs.append(j)
+        if first_read:
+            state["baselined"].append(label)
+    return new_jobs, failed
 
-        if label not in baselined:
-            # first time we see this source: silently record all but the most recent jobs
-            recent = []
-            for j in new:
-                age = job_age(j, today)
-                if CATCH_UP_DAYS and age is not None and age <= CATCH_UP_DAYS:
-                    recent.append(j)
-                else:
-                    seen[j["id"]] = today_s
-            new = recent
-        baselined.add(label)
-        candidates += new
 
-    if not first_run:
-        # newest first, so a backlog never holds up fresh jobs. No date: it only just appeared
-        candidates.sort(key=lambda j: job_age(j, today) or 0)
-        for j in candidates:
-            if title_skip_reason(j):
-                seen[j["id"]] = today_s
-                continue
-            if (job_age(j, today) or 0) > MAX_AGE_DAYS:
-                seen[j["id"]] = today_s  # an old posting that only now moved into view
-                continue
-            # Enough alerts are already queued for this run: leave the rest unseen for next run
-            if len(pending) >= MAX_ALERTS_PER_RUN:
-                continue
-            host = j["meta"][1] if j.get("meta") and j["meta"][0] == "wd" else None
-            if host in rate_limited_hosts:  # Workday already said "slow down" this run
-                continue
-            if "desc" not in j:  # this job needs a description download
-                if desc_fetches >= MAX_DESC_FETCHES_PER_RUN:
-                    continue
-                if time.monotonic() - start > RUN_BUDGET_SECONDS:
-                    continue  # out of time: leave unseen, picked up next run
-                desc_fetches += 1
-            status, exp = check_job(j)
-            if status == "ok" and (job_age(j, today) or 0) > MAX_AGE_DAYS:
-                status = "skip"  # some sites show the date only on the job's own page
-            if status == "skip":
-                seen[j["id"]] = today_s
-                retries.pop(j["id"], None)
-            elif status == "ok":
-                j["exp"] = exp
-                pending.append(j)  # marked seen only after the alert is sent
-            elif status == "defer":  # rate-limited: leave unseen, no retry penalty
-                if host:
-                    rate_limited_hosts.add(host)
-            else:  # "retry": try again next run, but give up after MAX_RETRIES
-                n = retries.get(j["id"], 0) + 1
-                if n >= MAX_RETRIES:
-                    seen[j["id"]] = today_s
-                    retries.pop(j["id"], None)
-                    print(f"::warning::giving up on {j['company']} - {j['title']} after {n} tries")
-                else:
-                    retries[j["id"]] = n
+def pick_matches(new_jobs: list, state: dict, today: date, start: float) -> list:
+    """The new jobs to alert for. Jobs that don't match are marked as handled; jobs there was no
+    time for are left alone, so the next run picks them up."""
+    seen, retries = state["seen"], state["retries"]
+    matches, desc_fetches, busy_hosts = [], 0, set()
 
-    # prune old IDs, but never from a source that failed this run
-    failed_prefixes = tuple(s["prefix"] for s in sources if s["label"] not in ok_labels)
+    def handled(job):
+        seen[job["id"]] = today.isoformat()
+        retries.pop(job["id"], None)
+
+    # newest first, so a backlog never holds up fresh jobs. No date: it only just appeared
+    for j in sorted(new_jobs, key=lambda j: job_age(j, today) or 0):
+        if title_skip_reason(j) or too_old(j, today):
+            handled(j)
+            continue
+        host = j["meta"][1] if j["id"].startswith("wd:") else None
+        if len(matches) >= MAX_ALERTS_PER_RUN or host in busy_hosts:
+            continue
+        if "desc" not in j:  # this job needs a description download
+            if desc_fetches >= MAX_DESC_FETCHES_PER_RUN or time.monotonic() - start > RUN_BUDGET_SECONDS:
+                continue
+            desc_fetches += 1
+        status, j["exp"] = check_job(j)
+        # checked again because some sites show the date only on the job's own page
+        if status == "skip" or (status == "ok" and too_old(j, today)):
+            handled(j)
+        elif status == "ok":
+            matches.append(j)  # marked as handled only after the alert is sent
+        elif status == "defer":  # rate-limited: no retry penalty
+            if host:
+                busy_hosts.add(host)
+        else:  # "retry": try again next run, but give up after MAX_RETRIES
+            retries[j["id"]] = retries.get(j["id"], 0) + 1
+            if retries[j["id"]] >= MAX_RETRIES:
+                handled(j)
+                print(f"::warning::giving up on {j['company']} - {j['title']} after {MAX_RETRIES} tries")
+    return matches
+
+
+def try_send(text: str) -> bool:
+    try:
+        send_telegram(text)
+        return True
+    except Exception as e:
+        print(f"::warning::Telegram send failed: {redact(e)}")
+        return False
+
+
+def main():
+    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
+        raise SystemExit("Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID, or test with --dry-run")
+    start, today = time.monotonic(), date.today()
+    state = load_state()
+    workday_filters.clear()
+    workday_filters.update(state["workday_filters"])
+    state["workday_filters"] = workday_filters
+
+    sources = build_sources()
+    results = read_companies(sources, state["last_fetched"], start)
+    new_jobs, failed = find_new_jobs(results, state, today)
+    matches = pick_matches(new_jobs, state, today, start) if state["initialized"] else []
+
+    # forget old IDs, but never those of a company that wasn't read this run
+    read = {src["label"] for src, _, err in results if err is None}
+    unread = tuple(s["prefix"] for s in sources if s["label"] not in read)
     cutoff = (today - timedelta(days=PRUNE_AFTER_DAYS)).isoformat()
-    seen = {k: v for k, v in seen.items() if v >= cutoff or k.startswith(failed_prefixes)}
+    state["seen"] = {k: v for k, v in state["seen"].items() if v >= cutoff or k.startswith(unread)}
 
-    if first_run:
-        save_state(seen, baselined, fail_counts, retries, last_fetched)
-        send_telegram(f"Job monitor initialized. Tracking {len(seen)} existing roles "
+    if not state["initialized"]:
+        save_state(state)
+        send_telegram(f"Job monitor initialized. Tracking {len(state['seen'])} existing roles "
                       f"across {len(sources) - len(failed)} companies.")
         return
 
-    alerts = group_pending(pending)
-    sent = 0
-    for job in alerts[:MAX_ALERTS_PER_RUN]:
-        try:
-            send_telegram(format_job(job))
-        except Exception as e:
-            print(f"::warning::Telegram send failed: {redact(e)}")
+    alerts, sent = group_pending(matches), 0
+    for job in alerts:
+        if not try_send(format_job(job)):
             break
         for jid in job["ids"]:
-            seen[jid] = today_s
-            retries.pop(jid, None)
+            state["seen"][jid] = today.isoformat()
         sent += 1
         time.sleep(1.1)
 
     # tell me when a source has been broken for several runs (slug changed, API moved, ...)
     for src in failed:
-        n = fail_counts[src["label"]]
-        if n == FAIL_ALERT_AFTER:
-            try:
-                send_telegram(f"Job monitor: source <b>{html.escape(src['label'])}</b> has failed "
-                              f"{n} runs in a row. Check its slug/API.")
-            except Exception as e:
-                print(f"::warning::Telegram send failed: {redact(e)}")
+        if state["fail_counts"][src["label"]] == FAIL_ALERT_AFTER:
+            try_send(f"Job monitor: source <b>{html.escape(src['label'])}</b> has failed "
+                     f"{FAIL_ALERT_AFTER} runs in a row. Check its slug/API.")
 
-    save_state(seen, baselined, fail_counts, retries, last_fetched)
+    save_state(state)
     print(f"Done. Sent {sent} alerts, {len(alerts) - sent} queued, {len(failed)} sources failed.")
     if failed and len(failed) == len(sources):
         raise SystemExit("All sources failed")
