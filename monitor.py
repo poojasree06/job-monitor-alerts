@@ -30,7 +30,8 @@ MAX_RETRIES = 3              # give up on a job whose description keeps failing 
 FAIL_ALERT_AFTER = 3         # Telegram alert when a source fails this many runs in a row
 PRUNE_AFTER_DAYS = 45        # forget job IDs not seen in any successful fetch for this long
 WORKDAY_MAX_JOBS = 100       # max postings read per Workday company (20 per page, newest first)
-WORKDAY_FRESH_DAYS = 7       # Workday jobs posted longer ago than this are never alerted
+MAX_AGE_DAYS = 7             # jobs posted longer ago than this are never alerted, even if they only now
+                             # showed up. Jobs without a date are still alerted.
 EIGHTFOLD_MAX_JOBS = 400      # max India postings read per Eightfold company
 ORACLE_MAX_JOBS = 100        # max postings read per Oracle company (newest first)
 RUN_BUDGET_SECONDS = 420     # after this, no new job-description downloads (rest wait for next run)
@@ -752,7 +753,7 @@ def job_age(job: dict, today: date):
 
 
 def fetch_workday(name, host, tenant, site):
-    """Newest India jobs first, stopping once a whole page is older than WORKDAY_FRESH_DAYS."""
+    """Newest India jobs first, stopping once a whole page is older than MAX_AGE_DAYS."""
     url = f"https://{host}/wday/cxs/{tenant}/{site}/jobs"
     body = {"appliedFacets": {}, "limit": 20, "offset": 0, "searchText": ""}
     body["appliedFacets"] = workday_india_filter(workday_post(name, url, body).get("facets"))
@@ -782,7 +783,7 @@ def fetch_workday(name, host, tenant, site):
             })
         body["offset"] += 20
         ages = [posted_days(j.get("postedOn")) for j in postings]
-        all_old = all(a is not None and a > WORKDAY_FRESH_DAYS for a in ages)
+        all_old = all(a is not None and a > MAX_AGE_DAYS for a in ages)
         if not postings or body["offset"] >= total or (all_old and body["appliedFacets"]):
             break
     return out
@@ -1633,7 +1634,7 @@ def main():
             if title_skip_reason(j):
                 seen[j["id"]] = today_s
                 continue
-            if j["id"].startswith("wd:") and (posted_days(j["date"]) or 0) > WORKDAY_FRESH_DAYS:
+            if (job_age(j, today) or 0) > MAX_AGE_DAYS:
                 seen[j["id"]] = today_s  # an old posting that only now moved into view
                 continue
             # Enough alerts are already queued for this run: leave the rest unseen for next run

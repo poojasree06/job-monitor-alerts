@@ -208,8 +208,18 @@ class CatchUp(unittest.TestCase):
         self.write_state([1])
         self.assertEqual(self.run_main([self.posting(1, 0), self.posting(2, 0)]), ["2"])
 
+    def test_old_job_that_only_now_appears_is_not_sent(self):
+        self.write_state([1])
+        old = {**self.posting(2, 0), "date": "July 6, 2026"}
+        limit = monitor.MAX_AGE_DAYS
+        jobs = [self.posting(1, 0), old, self.posting(3, limit + 1), self.posting(4, limit), self.posting(5, None)]
+        with mock.patch.object(monitor, "date", mock.Mock(today=lambda: date(2026, 12, 26))):
+            jobs[2]["date"], jobs[3]["date"] = "2026-12-18", "2026-12-19"
+            self.assertEqual(sorted(self.run_main(jobs)), ["4", "5"])
+            self.assertEqual(self.run_main(jobs), [])
+
     def test_city_added_later(self):
-        jobs = [{**self.posting(1, 9), "location": "Springfield"}]
+        jobs = [{**self.posting(1, 5), "location": "Springfield"}]
         for baselined in ((), ("gh/test",)):  # first read, and a job remembered by an older version
             self.write_state([1] if baselined else [], baselined)
             self.assertEqual(self.run_main(jobs), [])
