@@ -214,7 +214,7 @@ class CatchUp(unittest.TestCase):
         limit = monitor.MAX_AGE_DAYS
         jobs = [self.posting(1, 0), old, self.posting(3, limit + 1), self.posting(4, limit), self.posting(5, None)]
         with mock.patch.object(monitor, "date", mock.Mock(today=lambda: date(2026, 12, 26))):
-            jobs[2]["date"], jobs[3]["date"] = "2026-12-22", "2026-12-23"
+            jobs[2]["date"], jobs[3]["date"] = "2026-12-18", "2026-12-19"
             self.assertEqual(sorted(self.run_main(jobs)), ["4", "5"])
             self.assertEqual(self.run_main(jobs), [])
 

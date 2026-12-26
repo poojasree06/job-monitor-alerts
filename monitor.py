@@ -30,7 +30,7 @@ MAX_RETRIES = 3              # give up on a job whose description keeps failing 
 FAIL_ALERT_AFTER = 3         # Telegram alert when a source fails this many runs in a row
 PRUNE_AFTER_DAYS = 45        # forget job IDs not seen in any successful fetch for this long
 WORKDAY_MAX_JOBS = 100       # max postings read per Workday company (20 per page, newest first)
-MAX_AGE_DAYS = 3             # jobs posted longer ago than this are never alerted, even if they only now
+MAX_AGE_DAYS = 7             # jobs posted longer ago than this are never alerted, even if they only now
                              # showed up. Jobs without a date are still alerted.
 EIGHTFOLD_MAX_JOBS = 400      # max India postings read per Eightfold company
 ORACLE_MAX_JOBS = 100        # max postings read per Oracle company (newest first)
