@@ -1,6 +1,5 @@
 .venv
 .env
-matching_jobs.csv
 dry_run_results.json
 __pycache__
 seen_jobs.json
