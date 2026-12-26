@@ -36,7 +36,7 @@ class Titles(unittest.TestCase):
         for t in ["Senior Java Developer", "Sr. Java Developer", "Lead Java Engineer", "Staff Software Engineer",
                   "Java Architect", "Java Intern", "Graduate Software Engineer", "Python Developer",
                   "Data Engineer", "Machine Learning Engineer", "Software Engineer, iOS",
-                  "Software Engineer in Test", "Java SDET", "API Software Engineer - AVP", "Dev_Java_6 to 9yrs", "Software Engineer, Test", "Software Engineer (College Grad)", "Sales Manager", "JavaScript Developer"]:
+                  "Software Engineer in Test", "Java SDET", "API Software Engineer - AVP", "Dev_Java_6 to 9yrs", "Software Engineer, Test", "Software Engineer (College Grad)", "Sales Manager"]:
             self.assertEqual(decide(t)[0], "skip", t)
 
     def test_location(self):
@@ -48,9 +48,8 @@ class Titles(unittest.TestCase):
 class Java(unittest.TestCase):
     def test_general_title_needs_java_in_description(self):
         self.assertEqual(decide("Software Engineer", "We use Go and Python."),
-                         ("skip", "no Java in description"))
-        self.assertEqual(decide("Software Engineer", "Strong JavaScript skills."),
-                         ("skip", "no Java in description"))
+                         ("skip", "no Java or web skills in description"))
+        self.assertEqual(decide("Software Engineer", "Strong JavaScript skills.")[0], "ok")
         self.assertEqual(decide("Software Engineer", "Experience in Java, Python or Go.")[0], "ok")
 
 
@@ -71,15 +70,26 @@ class Frontend(unittest.TestCase):
             self.assertEqual(decide(t, self.REACT)[0], "skip", t)
         self.assertEqual(decide("Frontend Developer", self.REACT.replace("1-3", "5+"))[0], "skip")
 
-    def test_description_must_name_react_or_next(self):
-        for desc in ("Reactjs", "React.js", "NextJS", "Next.js", "HTML, CSS, React"):
+    def test_description_must_name_a_web_skill(self):
+        for desc in ("Reactjs", "React.js", "NextJS", "Next.js", "HTML, CSS, React", "HTML5", "CSS", "TypeScript", "Javascript"):
             self.assertEqual(decide("Frontend Developer", desc)[0], "ok", desc)
         for desc in ("Angular and Java", "You react quickly", "React to incidents", "React Native", "next steps"):
-            self.assertEqual(decide("Frontend Developer", desc), ("skip", "no React in description"), desc)
+            self.assertEqual(decide("Frontend Developer", desc), ("skip", "no Java or web skills in description"), desc)
 
-    def test_other_titles_still_need_java(self):
-        self.assertEqual(decide("Software Engineer", self.REACT), ("skip", "no Java in description"))
+    def test_general_titles_count_too(self):
+        for t in ("Software Engineer", "SDE-2", "Full Stack Engineer"):
+            for skill in ("React", "Next.js", "HTML", "CSS", "TypeScript", "JavaScript"):
+                self.assertEqual(decide(t, f"You know {skill}.")[0], "ok", (t, skill))
+        self.assertEqual(decide("Python Developer", self.REACT)[0], "skip")
         self.assertEqual(decide("Java Frontend Developer")[0], "ok")
+
+    def test_alert_names_the_skill(self):
+        for title, desc, want in [("Software Engineer", "Java and React", "Java in description"),
+                                  ("Software Engineer", "HTML, CSS, React", "React in description"),
+                                  ("TypeScript Developer", "", "TypeScript in title")]:
+            j = job(title, desc)
+            check_job(j)
+            self.assertEqual(j["match"], want)
 
 
 class Years(unittest.TestCase):

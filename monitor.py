@@ -76,7 +76,7 @@ class RateLimited(Exception):
 # Java itself. "JavaScript" does not match, and "Spring" only counts with Boot/MVC/etc.
 JAVA_REGEX = re.compile(
     r"\bjava\b(?!\s*script)|\bspring[\s-]?(?:boot|framework|mvc|cloud|data|security)\b|\bj2ee\b", re.I)
-# General titles that are Java jobs only if the description says so
+# General titles that count only if the description names Java or a web skill
 GENERAL_ROLE_REGEX = re.compile(
     r"(?:software|sw)\s+(?:engineer|developer|dev(?:elopment)?\s+engineer)|\bsde\b|\bswe\b|"
     r"applications?\s+(?:development\s+)?(?:engineer|developer)|"
@@ -84,13 +84,15 @@ GENERAL_ROLE_REGEX = re.compile(
     r"\b(?:programmer|software|technology|systems?|applications?)\s+(?:programmer\s+)?analyst\b|"
     # just "Engineer", "Developer 2" or "Analyst - ...", with nothing before it to say which kind
     r"^\s*(?:(?:associate|junior|jr\.?)\s+)?(?:engineer|developer|analyst)\s*(?:$|[-–—,(|/:]|[1-3]\b|i{1,3}\b)", re.I)
-# Frontend titles: alerted when the title or description names React or Next.js
+# Frontend titles: alerted when the title or description names a web skill (below)
 FRONTEND_TITLE = re.compile(
     r"front[\s-]?end|\breact(?:\.?\s?js)?\b(?!\s*native)|\bnext\.?js\b|"
-    r"\b(?:ui|ui\s*/\s*ux|web|javascript|typescript)\s+(?:software\s+)?(?:engineer|developer)\b", re.I)
+    r"\b(?:javascript|typescript|html5?|css3?)\b|"
+    r"\b(?:ui|ui\s*/\s*ux|web)\s+(?:software\s+)?(?:engineer|developer)\b", re.I)
 # Not React Native, and not the everyday word: "react quickly", "React to incidents"
 REACT_REGEX = re.compile(
     r"\b(?:(?i:react\.?\s?js|next\.?\s?js)|(?:React|REACT)(?!\s*(?i:native|to|quickly)\b))\b")
+WEB_REGEX = re.compile(r"\b(?:java\s?script|typescript|html5?|css3?)\b", re.I)
 OTHER_FRAMEWORK = re.compile(r"\b(?:angular|vue)(?:\.?js)?\b", re.I)
 # Other specialisms: skipped unless the title also names Java
 OTHER_STACK_REGEX = re.compile(
@@ -471,15 +473,19 @@ def is_frontend(title: str) -> bool:
     return bool(FRONTEND_TITLE.search(title)) and not JAVA_REGEX.search(title)
 
 
-def react_match(title: str, desc: str):
-    """What made a frontend job a React or Next.js job, or None to skip it."""
+def web_match(title: str, desc: str):
+    """The web skill that makes this job a match, or None. React and Next.js are named first,
+    then JavaScript, TypeScript, HTML or CSS."""
     m = REACT_REGEX.search(title)
     if m:
         return f"{m.group(0)} in title"
-    if OTHER_FRAMEWORK.search(title):  # an Angular job that only mentions React in passing
+    if OTHER_FRAMEWORK.search(title):  # an Angular job that only mentions these in passing
         return None
-    m = REACT_REGEX.search(desc or "")
-    return f"{m.group(0)} in description" if m else None
+    for text, place in ((title, "title"), (desc or "", "description")):
+        m = REACT_REGEX.search(text) or WEB_REGEX.search(text)
+        if m:
+            return f"{m.group(0)} in {place}"
+    return None
 
 
 def fetch_description(job: dict) -> str:
@@ -601,10 +607,9 @@ def check_job(job: dict):
     if job.get("in_india") is False:
         return "skip", "not in India"
     title = job["title"].replace("_", " ")  # some companies write "Dev_Java_2 to 4yrs"
-    frontend = is_frontend(title)
-    match = react_match(title, desc) if frontend else java_match(title, desc)
+    match = (None if is_frontend(title) else java_match(title, desc)) or web_match(title, desc)
     if match is None:
-        return "skip", "no React in description" if frontend else "no Java in description"
+        return "skip", "no Java or web skills in description"
     job["match"] = match
     rng = years_in_title(title) or years_required(desc)
     if rng is None:
