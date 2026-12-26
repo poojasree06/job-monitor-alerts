@@ -82,12 +82,12 @@ class RateLimited(Exception):
 # A job is sent when its title is in SOFTWARE_TITLE and not in SKIP_TITLE. Skills don't matter.
 SOFTWARE_TITLE = re.compile(
     r"\b(?:engineer|engr|engineering|developer|programmer|sde|swe|sre|devops|java|react|full[\s-]?stack|"
-    r"back[\s-]?end|front[\s-]?end|(?:data|applied)\s+scientist|member\s+of\s+technical\s+staff)\b|"
+    r"back[\s-]?end|front[\s-]?end|(?:data|applied)\s+scientist|mts|members?,?\s+(?:of\s+)?(?:the\s+)?tech(?:nical)?\s+staff)\b|"
     r"\bmember,\s*tech\b(?!\s*ops)", re.I)
 SKIP_TITLE = {
     "senior title": re.compile(
         r"\b(?:senior|sr|principal|distinguished|director|vice\s+president|a?vp|head|fellow|lead|leader|manager|"
-        r"architect)\b|(?<!technical )\bstaff\b", re.I),  # but not "Member of Technical Staff"
+        r"architect)\b|(?<!technical )(?<!tech )\bstaff\b", re.I),  # but not "Member of Technical Staff"
     "internship/fresher title": re.compile(
         r"\b(?:intern|internship|trainee|graduate|fresher|apprentice|new\s+grad|college\s+grad|campus)\b", re.I),
     "not a software role": re.compile(

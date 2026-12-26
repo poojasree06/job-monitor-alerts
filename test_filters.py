@@ -32,7 +32,8 @@ class Titles(unittest.TestCase):
                   "Python Developer", ".NET Developer", "C++ Developer", "Data Engineer", "Machine Learning Engineer",
                   "Data Scientist, Evaluations", "DevOps Engineer", "Site Reliability Engineer", "Security Engineer 2",
                   "Software Engineer, iOS", "Android Mobile App Developer_EPT", "SW_TypeScript_NodeJS_Developer_ECT",
-                  "Software Engr II", "Member of Technical Staff", "Member, Tech (Trading)", "Programmer Analyst II",
+                  "Software Engr II", "Member of Technical Staff", "Member of Technical Staff - Backend", "Member Technical Staff",
+                  "Member of Tech Staff", "MTS 2", "Backend", "Fullstack", "Front-End", "Member, Tech (Trading)", "Programmer Analyst II",
                   "Entry Level Software Engineer", "Engineer 2", "Software Engineer, Backend Core Services",
                   "Software Engineer, Marketing Platform", "Software Engineer, Networking", "Network Software Engineer",
                   "IT Software Engineer", "ServiceNow Developer - IT Operations", "IT:Tech Engineer - Development", "AWS Dev_Java_2 to 3yrs_RA"]:
@@ -40,7 +41,7 @@ class Titles(unittest.TestCase):
 
     def test_skipped(self):
         for t in ["Senior Java Developer", "Sr. Java Developer", "Lead Java Engineer", "Staff Software Engineer",
-                  "Staff Android Engineer", "Java Architect", "Engineering Manager", "API Software Engineer - AVP",
+                  "Staff Android Engineer", "Senior Member of Technical Staff", "SMTS", "Java Architect", "Engineering Manager", "API Software Engineer - AVP",
                   "Java Intern", "Graduate Software Engineer", "Software Engineer (College Grad)",
                   "QA Engineer", "Java SDET", "Software Engineer in Test", "Software Engineer, Test",
                   "Technical Support Engineer", "Cloud Support Engineer", "Sales Engineer", "Solutions Engineer",
