@@ -39,6 +39,7 @@ WORKDAY_BUDGET_SECONDS = 240 # max time spent listing Workday companies per run
 WORKDAY_PER_RUN = 20         # Workday companies fetched per run (oldest first, round-robin). Workday
                              # rate-limits GitHub's shared IPs, so we spread the load across runs.
 WORKDAY_MAX_BUSY = 3         # stop reading Workday for this run after this many busy servers
+WORKDAY_FILTER_DAYS = 7      # remember each Workday site's India filter this long, which halves the requests
 WORKDAY_DELAY = 2.5          # seconds between Workday requests
 SMARTRECRUITERS_MINUTES = 10 # skip SmartRecruiters if read this recently (so every normal run reads it)
 BACKFILL_EXISTING = False    # True: alert for matching roles that ALREADY exist when a company is
@@ -715,6 +716,14 @@ def fetch_smartrecruiters(slug, name):
     return out
 
 
+def read_json(r):
+    """The JSON in a reply. If the site sent a web page instead, the error says what the page said."""
+    try:
+        return r.json()
+    except ValueError:
+        raise ValueError(f"got a web page, not jobs: {page_text(r.text)[:80]!r}") from None
+
+
 def workday_post(name, url, body):
     """One gentle Workday request: a pause first, and one bounded retry if it says 429."""
     for attempt in range(2):
@@ -722,7 +731,7 @@ def workday_post(name, url, body):
         r = wd_session.post(url, json=body, timeout=25)
         if r.status_code != 429:
             r.raise_for_status()
-            return r.json()
+            return read_json(r)
         if attempt == 0:
             try:
                 wait = int(r.headers.get("Retry-After", ""))
@@ -782,11 +791,21 @@ def job_age(job: dict, today: date):
     return None
 
 
+workday_filters = {}  # "host/site" -> {"filter": ..., "day": ...}, kept between runs in STATE_FILE
+
+
 def fetch_workday(name, host, tenant, site):
     """Newest India jobs first, stopping once a whole page is older than MAX_AGE_DAYS."""
     url = f"https://{host}/wday/cxs/{tenant}/{site}/jobs"
     body = {"appliedFacets": {}, "limit": 20, "offset": 0, "searchText": ""}
-    body["appliedFacets"] = workday_india_filter(workday_post(name, url, body).get("facets"))
+    known = workday_filters.get(f"{host}/{site}")
+    oldest = (date.today() - timedelta(days=WORKDAY_FILTER_DAYS)).isoformat()
+    remembered = bool(known) and known["day"] > oldest
+    if remembered:
+        body["appliedFacets"] = known["filter"]
+    else:
+        body["appliedFacets"] = workday_india_filter(workday_post(name, url, body).get("facets"))
+        workday_filters[f"{host}/{site}"] = {"filter": body["appliedFacets"], "day": date.today().isoformat()}
     if not body["appliedFacets"]:
         body["searchText"] = "India"  # no location filter on this site: plain search instead
     out, total = [], None
@@ -796,6 +815,10 @@ def fetch_workday(name, host, tenant, site):
         except RateLimited:
             if out:  # keep what we already read
                 break
+            raise
+        except Exception:
+            if remembered:  # the site may have changed its filter: look it up again next time
+                workday_filters.pop(f"{host}/{site}", None)
             raise
         postings = data.get("jobPostings", [])
         if total is None:  # Workday only reports "total" reliably on the first page
@@ -827,7 +850,7 @@ def fetch_oracle(name, host, site):
         r = session.get(f"{base}?onlyData=true&expand=requisitionList.secondaryLocations&finder=findReqs;"
                         f"siteNumber={site},facetsList=LOCATIONS,{extra},sortBy=POSTING_DATES_DESC", timeout=30)
         r.raise_for_status()
-        return r.json()["items"][0]
+        return read_json(r)["items"][0]
 
     india = [x["Id"] for x in search("limit=1").get("locationsFacet") or [] if x.get("Name") == "India"]
     out = []
@@ -1428,7 +1451,7 @@ def group_pending(pending: list) -> list:
 # ---------- STATE ----------
 def load_state(today: date) -> dict:
     empty = {"seen": {}, "baselined": [], "fail_counts": {}, "retries": {},
-             "last_fetched": {}, "initialized": False}
+             "last_fetched": {}, "workday_filters": {}, "initialized": False}
     if not os.path.exists(STATE_FILE):
         return empty
     with open(STATE_FILE, encoding="utf-8") as f:
@@ -1442,6 +1465,7 @@ def load_state(today: date) -> dict:
     data.setdefault("fail_counts", {})
     data.setdefault("retries", {})
     data.setdefault("last_fetched", {})
+    data.setdefault("workday_filters", {})
     data.setdefault("initialized", True)
     return data
 
@@ -1453,7 +1477,7 @@ def save_state(seen: dict, baselined: set, fail_counts: dict, retries: dict,
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump({"seen": dict(sorted(seen.items())), "baselined": sorted(baselined),
                    "fail_counts": fail_counts, "retries": retries,
-                   "last_fetched": last_fetched, "initialized": True},
+                   "last_fetched": last_fetched, "workday_filters": workday_filters, "initialized": True},
                   f, indent=1)
     os.replace(tmp, STATE_FILE)  # atomic: never leaves a half-written state file
 
@@ -1598,6 +1622,8 @@ def main():
     seen, baselined = state["seen"], set(state["baselined"])
     fail_counts, retries = state["fail_counts"], state["retries"]
     last_fetched = state["last_fetched"]
+    workday_filters.clear()
+    workday_filters.update(state["workday_filters"])
 
     sources = build_sources()
     # Workday is slow and rate-limited: one thread, a few companies per run (least recently
@@ -1627,6 +1653,9 @@ def main():
         if err is not None:
             failed.append(src)
             fail_counts[label] = fail_counts.get(label, 0) + 1
+            if label.startswith("wd2/") and fail_counts[label] >= FAIL_ALERT_AFTER:
+                # keeps failing: back of the queue, so it doesn't use up the others' turns
+                last_fetched[label] = datetime.now(timezone.utc).isoformat()
             print(f"::warning::{label} failed ({fail_counts[label]} in a row): "
                   f"{type(err).__name__}: {redact(err)}")
             continue

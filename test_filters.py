@@ -175,6 +175,50 @@ class WorkdayQueue(unittest.TestCase):
         self.assertEqual(len(self.run_queue(["wd1"] * 50, set())), monitor.WORKDAY_PER_RUN)
 
 
+class WebPageInsteadOfJobs(unittest.TestCase):
+    def test_error_says_what_the_page_said(self):
+        reply = mock.Mock(text="<style>x{}</style><h1>Unplanned Outage</h1>", json=mock.Mock(side_effect=ValueError))
+        with self.assertRaisesRegex(ValueError, "Unplanned Outage"):
+            monitor.read_json(reply)
+
+
+class WorkdayFilter(unittest.TestCase):
+    ARGS = ("X", "x.wd1.myworkdayjobs.com", "x", "site")
+    REPLY = {"facets": [{"facetParameter": "locationCountry", "values": [{"id": "in", "descriptor": "India"}]}],
+             "jobPostings": [{"title": "SDE", "externalPath": "/1", "postedOn": "Posted Today"}], "total": 1}
+
+    def setUp(self):
+        p = mock.patch.dict(monitor.workday_filters, clear=True)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def fetch(self, reply=None, error=None):
+        with mock.patch.object(monitor, "workday_post", side_effect=error,
+                               return_value=reply or self.REPLY) as post:
+            try:
+                jobs = monitor.fetch_workday(*self.ARGS)
+            except ValueError:
+                jobs = None
+        return post, jobs
+
+    def test_filter_is_looked_up_once(self):
+        self.assertEqual(self.fetch()[0].call_count, 2)
+        post, jobs = self.fetch()
+        self.assertEqual((post.call_count, len(jobs)), (1, 1))
+        self.assertEqual(post.call_args.args[2]["appliedFacets"], {"locationCountry": ["in"]})
+
+    def test_old_filter_is_looked_up_again(self):
+        self.fetch()
+        for f in monitor.workday_filters.values():
+            f["day"] = "2020-01-01"
+        self.assertEqual(self.fetch()[0].call_count, 2)
+
+    def test_filter_is_forgotten_when_the_site_rejects_it(self):
+        self.fetch()
+        self.assertIsNone(self.fetch(error=ValueError)[1])
+        self.assertEqual(monitor.workday_filters, {})
+
+
 class Locations(unittest.TestCase):
     def test_anywhere_in_india(self):
         for loc in ("Remote - India", "Chennai", "Navi Mumbai", "Greater Noida", "Gurgaon", "Jaipur", "Cochin",
@@ -241,6 +285,16 @@ class CatchUp(unittest.TestCase):
         self.assertEqual(len(self.run_main(jobs)), monitor.MAX_ALERTS_PER_RUN)
         again = self.run_main(jobs + [self.posting(99, 0)])
         self.assertEqual((again[0], len(again)), ("99", 6))
+
+    def test_workday_company_that_keeps_failing_goes_to_the_back(self):
+        src = {"fn": mock.Mock(side_effect=ValueError), "label": "wd2/X", "prefix": "wd:x:",
+               "args": ("X", "x.wd1.myworkdayjobs.com", "x", "site")}
+        self.write_state([1])
+        for run in range(1, monitor.FAIL_ALERT_AFTER + 1):
+            with mock.patch.object(monitor, "build_sources", lambda: [src]), self.assertRaises(SystemExit):
+                monitor.main()
+            with open(self.state) as f:
+                self.assertEqual("wd2/X" in json.load(f)["last_fetched"], run >= monitor.FAIL_ALERT_AFTER)
 
     def test_handled_jobs_are_never_sent_again(self):
         self.write_state([1])
