@@ -48,6 +48,10 @@ CATCH_UP_DAYS = 2            # the first time a company is read, also alert for 
                              # posted at most this many days ago (0 = off). Jobs without a date don't count.
 MAX_DESC_FETCHES_PER_RUN = 150  # cap on description downloads per run; the rest wait for the next run
 
+# ---------- WHICH ROLES ----------
+ALL_SOFTWARE_JOBS = True   # True: every software job counts, whatever skills it asks for.
+                           # False: only jobs that name Java or a web skill.
+
 # ---------- EXPERIENCE FILTER ----------
 MIN_YEARS = 1          # skip jobs whose MAXIMUM stated experience is below this ("0-2 years" still passes)
 MAX_YEARS = 3          # skip jobs whose MINIMUM stated experience is above this (99 = no limit)
@@ -95,6 +99,28 @@ REACT_REGEX = re.compile(
     r"\b(?:(?i:react\.?\s?js|next\.?\s?js)|(?:React|REACT)(?!\s*(?i:native|to|quickly)\b))\b")
 WEB_REGEX = re.compile(r"\b(?:java\s?script|typescript|html5?|css3?)\b", re.I)
 OTHER_FRAMEWORK = re.compile(r"\b(?:angular|vue)(?:\.?js)?\b", re.I)
+# Used when ALL_SOFTWARE_JOBS is on. A title is a software job when it names a role and a software area.
+# Other engineer titles ("Calibration Engineer") still need Java or a web skill in the description.
+ROLE_WORD = re.compile(r"\b(?:engineer(?:ing)?|developer|dev|programmer|scientist)\b", re.I)
+SOFTWARE_AREA = re.compile(
+    r"\b(?:software|sw|back[\s-]?end|front[\s-]?end|full[\s-]?stack|web|ui|apps?|applications?|platform|api|"
+    r"cloud|infrastructure|data|database|databricks|big\s+data|etl|ai|ml|genai|llm|machine\s+learning|deep\s+learning|"
+    r"nlp|computer\s+vision|applied|forward[\s-]deployed|security|cyber\s?security|appsec|devsecops|reliability|"
+    r"mobile|android|ios|flutter|react|next\.?js|node\.?\s?js|angular|vue|java\s?script|typescript|python|django|"
+    r"golang|go|ruby|rails|php|rust|scala|kotlin|swift|c\+\+|c#|\.net|dotnet|sql|salesforce|servicenow|blockchain|"
+    r"linux|kernel|compiler|distributed\s+systems|low\s+latency|product)(?!\w)|(?<!\w)\.net\b", re.I)
+SOFTWARE_TITLE = re.compile(
+    r"\b(?:sde|swe|sre|devops|mlops|dataops|devsecops)\b|site\s+reliability|full[\s-]?stack|back[\s-]?end|front[\s-]?end|"
+    r"member\s+of\s+technical\s+staff|member,\s*tech\b(?!\s*ops)|\bprogrammer\b", re.I)
+# So clearly software that NOT_SOFTWARE words later in the title don't matter ("Software Engineer, Core Services")
+SURE_TITLE = re.compile(
+    r"\b(?:software|sw|back[\s-]?end|front[\s-]?end|full[\s-]?stack|servicenow|salesforce)\s+"
+    r"(?:development\s+|dev\s+)?(?:engineer|developer)\b|\bsde\b|\bswe\b", re.I)
+NOT_SOFTWARE = re.compile(
+    r"\b(?:support|sales|pre[\s-]?sales|solutions?|customer|field|services?|hardware|mechanical|electrical|electronics?|"
+    r"civil|manufacturing|industrial|chemical|process|calibration|plc|ecad|vlsi|asic|rtl|silicon|analog|layout|"
+    r"facilities|maintenance|procurement|business\s+developer|learning\s+(?:&|and)\s+development|"
+    r"demand|marketing|designer|test(?:ing|ers?)?|testautomation|validation|verification|product\s+manage\w*)\b", re.I)
 # Other specialisms: skipped unless the title also names Java
 OTHER_STACK_REGEX = re.compile(
     r"\b(?:python|django|golang|ruby|php|\.net|ai|ml|genai|llm|machine\s+learning|"
@@ -113,7 +139,7 @@ JUNIOR_TITLE = re.compile(
 TOO_SENIOR_TITLE = re.compile(
     r"\b(senior|principal|distinguished|director|vice\s+president|a?vp|head\s+of|fellow|"
     r"lead|manager|architect|sr)\b|"
-    r"\bstaff\s+(software|engineer|data|backend|machine|ai|ml)", re.I)
+    r"(?<!technical )\bstaff\b(?!\s+augment)", re.I)  # but not "Member of Technical Staff"
 
 # NOTE: "remote" is intentionally NOT here: it matches "Remote - US", "Remote - Germany", etc.
 # Roles like "Remote - India" are still caught by "india".
@@ -443,13 +469,26 @@ def title_skip_reason(job: dict):
         return "internship/fresher title"
     if TOO_SENIOR_TITLE.search(title):
         return "senior title"
-    if JAVA_REGEX.search(title):
+    if JAVA_REGEX.search(title) or is_software_title(title):
         return None
+    if ALL_SOFTWARE_JOBS and ROLE_WORD.search(title) and not NOT_SOFTWARE.search(title):
+        return None  # unclear engineer title: check_job looks for a skill in the description
     if OTHER_STACK_REGEX.search(title):
         return "other specialism"
     if not GENERAL_ROLE_REGEX.search(title) and not FRONTEND_TITLE.search(title):
         return "not a software role"
     return None
+
+
+def is_software_title(title: str) -> bool:
+    """A title that is clearly a software job, when ALL_SOFTWARE_JOBS is on."""
+    if not ALL_SOFTWARE_JOBS:
+        return False
+    if SURE_TITLE.search(title):
+        return True
+    if NOT_SOFTWARE.search(title):
+        return False
+    return bool(SOFTWARE_TITLE.search(title) or (ROLE_WORD.search(title) and SOFTWARE_AREA.search(title)))
 
 
 def java_match(title: str, desc: str):
@@ -609,6 +648,8 @@ def check_job(job: dict):
         return "skip", "not in India"
     title = job["title"].replace("_", " ")  # some companies write "Dev_Java_2 to 4yrs"
     match = (None if is_frontend(title) else java_match(title, desc)) or web_match(title, desc)
+    if match is None and is_software_title(title):
+        match = "software job, your skills not mentioned"
     if match is None:
         return "skip", "no Java or web skills in description"
     job["match"] = match

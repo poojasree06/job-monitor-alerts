@@ -23,6 +23,52 @@ def decide(title, desc=JAVA_DESC, location="Bengaluru, India"):
     return ("skip", reason) if reason else check_job(j)
 
 
+def setUpModule():
+    """Most tests check the skill rules, so they run with ALL_SOFTWARE_JOBS off."""
+    p = mock.patch.object(monitor, "ALL_SOFTWARE_JOBS", False)
+    p.start()
+    unittest.addModuleCleanup(p.stop)
+
+
+class AllSoftwareJobs(unittest.TestCase):
+    """ALL_SOFTWARE_JOBS on: any software title counts, whatever skills it asks for."""
+    OTHER = "You know Go and Kafka. 1-3 years of experience."
+
+    def setUp(self):
+        p = mock.patch.object(monitor, "ALL_SOFTWARE_JOBS", True)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_accepted_without_my_skills(self):
+        for t in ["Software Engineer", "SDE II", "Python Developer", "Data Engineer", "Machine Learning Engineer",
+                  "DevOps Engineer", "Site Reliability Engineer", "Software Engineer, iOS", "Android Mobile App Developer_EPT",
+                  ".NET Developer", ".Net Angular Developer", "C++ Developer", "Security Engineer 2", "Data Scientist, Evaluations", "Cloud Engineer (Azure)",
+                  "Forward Deployed Engineer", "SW_TypeScript_NodeJS_Developer_ECT", "Database Reliability Engineer",
+                  "AI Product Engineer", "Low Latency Developer", "Backend Engineer", "Frontend Engineer", "Software Engineer, Backend Core Services",
+                  "ServiceNow Developer - Hardware Asset Management", "Member of Technical Staff"]:
+            self.assertEqual(decide(t, self.OTHER), ("ok", "1-3 years"), t)
+
+    def test_still_skipped(self):
+        for t in ["Senior Software Engineer", "Staff Android Engineer", "Staff SRE", "Software Engineering Intern", "Engineering Manager", "QA Engineer",
+                  "Software Development Engineer in Test", "Technical Support Engineer", "Cloud Support Engineer",
+                  "Solutions Engineer", "Customer Success Engineer", "Hardware Engineer III", "Mechanical Engineer",
+                  "Business Developer", "Product Manager, Platform", "Data Analyst", "Learning & Development Partner - Data Engineering",
+                  "ECT2_TestAutomation_Engineer", "Calibration Engineer - ADAS Application", "Accountant"]:
+            self.assertEqual(decide(t, self.OTHER)[0], "skip", t)
+        self.assertEqual(decide("Python Developer", "5+ years of experience."), ("skip", "asks for 5+ years"))
+        self.assertEqual(decide("Python Developer", self.OTHER, "Austin, US"), ("skip", "not in India"))
+
+    def test_unclear_engineer_title_needs_a_skill(self):
+        self.assertEqual(decide("Network Engineer", self.OTHER)[0], "skip")
+        self.assertEqual(decide("Integration Engineer", "Java and REST. 1-3 years of experience.")[0], "ok")
+
+    def test_alert_says_whether_my_skills_are_named(self):
+        for desc, want in ((self.OTHER, "software job, your skills not mentioned"), ("Java", "Java in description")):
+            j = job("Backend Engineer", desc)
+            check_job(j)
+            self.assertEqual(j["match"], want)
+
+
 class Titles(unittest.TestCase):
     def test_accepted(self):
         for t in ["Java Developer", "Junior Java Developer", "Java/Python Developer", "Software Engineer II",

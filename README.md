@@ -6,6 +6,10 @@ The companies it checks, and the ones it can't, are in [COMPANIES.md](COMPANIES.
 
 ## Which jobs you get
 
+- **Any software job** in India, whatever skills it asks for: software, backend, frontend, full stack, mobile,
+  Python, .NET, data, ML, cloud, DevOps and security engineers. The alert's "Matched" line says whether your
+  skills are mentioned. Other engineer titles count only if the description names one of your skills.
+  To go back to jobs with your skills only, set `ALL_SOFTWARE_JOBS = False`; the next two rules then decide
 - **Role:** Java or Spring Boot in the title, or a general title (Software Engineer, Backend, SDE,
   Full Stack, Platform Engineer, Application Developer) whose description mentions Java,
   React, Next.js, JavaScript, TypeScript, HTML or CSS
@@ -15,7 +19,8 @@ The companies it checks, and the ones it can't, are in [COMPANIES.md](COMPANIES.
 - **Experience:** 1 to 3 years. Jobs asking for 3 or more are marked "stretch", and jobs that don't
   say are marked "not specified"
 - **Skipped:** senior, lead, staff, manager and AVP titles; internships and fresher programmes;
-  QA, data, ML, mobile and DevOps roles
+  QA and testing, support, sales, solutions and hardware roles. With `ALL_SOFTWARE_JOBS = False`, also
+  data, ML, mobile and DevOps roles
 
 ## Commands
 
@@ -39,6 +44,7 @@ Everything is near the top of `monitor.py`:
 | Setting | Meaning |
 |---|---|
 | `MIN_YEARS`, `MAX_YEARS`, `STRETCH_YEARS` | Your experience range |
+| `ALL_SOFTWARE_JOBS` | Every software job, or only jobs that name your skills |
 | `java_match` | Decides whether a job counts as a Java job |
 | `web_match`, `REACT_REGEX`, `WEB_REGEX`, `FRONTEND_TITLE` | Decide whether a job counts as a frontend job |
 | `TOO_SENIOR_TITLE`, `JUNIOR_TITLE`, `OTHER_STACK_REGEX` | Titles to skip |
