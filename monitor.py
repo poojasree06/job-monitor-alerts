@@ -96,6 +96,8 @@ SKIP_TITLE = {
         r"services?|hardware|mechanical|electrical|electronics?|civil|manufacturing|industrial|chemical|process|"
         r"calibration|safety|ecad|analog|business)\s+(?:engineer|engineering|developer)\b|"
         r"\b(?:qa|sdet|tester|in\s+test|engineer,?\s+test|plc|"
+        # IT and network engineers ("IT" in capitals), but not "IT Software Engineer"
+        r"network(?:ing)?\s+(?:security\s+|system\s+)?engineer|(?-i:IT)\s+(?:(?!software)[\w&/-]+\s+){0,4}engineer|engineer\s+(?-i:IT)|"
         # another job that only mentions engineering
         r"recruit\w*|counsel|account\s+executive|designer|consultant|partner|advocate|relations|learning\s+(?:&|and))(?!\w)", re.I),
 }

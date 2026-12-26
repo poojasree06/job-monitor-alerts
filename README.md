@@ -10,7 +10,7 @@ A job is sent when all of these are true:
 
 1. It's in India
 2. The title is a software role: engineer, developer, SDE, DevOps, data scientist and so on, whatever skills it asks for
-3. The title isn't senior, lead, staff or manager, an internship, or another kind of role (QA, support, sales, hardware)
+3. The title isn't senior, lead, staff or manager, an internship, or another kind of role (QA, support, sales, hardware, IT, network)
 4. It asks for about 1 to 3 years, or doesn't say. Jobs asking for 3 or more are marked "stretch"
 5. It was posted in the last 7 days, or shows no date
 

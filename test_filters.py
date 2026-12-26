@@ -34,7 +34,8 @@ class Titles(unittest.TestCase):
                   "Software Engineer, iOS", "Android Mobile App Developer_EPT", "SW_TypeScript_NodeJS_Developer_ECT",
                   "Software Engr II", "Member of Technical Staff", "Member, Tech (Trading)", "Programmer Analyst II",
                   "Entry Level Software Engineer", "Engineer 2", "Software Engineer, Backend Core Services",
-                  "Software Engineer, Marketing Platform", "AWS Dev_Java_2 to 3yrs_RA"]:
+                  "Software Engineer, Marketing Platform", "Software Engineer, Networking", "Network Software Engineer",
+                  "IT Software Engineer", "ServiceNow Developer - IT Operations", "IT:Tech Engineer - Development", "AWS Dev_Java_2 to 3yrs_RA"]:
             self.assertEqual(decide(t, self.OTHER)[0], "ok", t)
 
     def test_skipped(self):
@@ -44,7 +45,8 @@ class Titles(unittest.TestCase):
                   "QA Engineer", "Java SDET", "Software Engineer in Test", "Software Engineer, Test",
                   "Technical Support Engineer", "Cloud Support Engineer", "Sales Engineer", "Solutions Engineer",
                   "Customer Success Engineer", "Hardware Engineer III", "Mechanical Engineer II", "Business Developer",
-                  "Calibration Engineer - ADAS Application", "Learning & Development Partner - Data Engineering",
+                  "Calibration Engineer - ADAS Application", "Network Engineer", "L3 Network Engineer (m/f/d)", "IT Engineer",
+                  "Infrastructure Windows IT System Engineer", "IT Infrastructure Cloud Engineer", "SME Engineer IT", "Learning & Development Partner - Data Engineering",
                   "Analyst", "Business Analyst", "Product Manager, Platform", "Accountant", "Dev_Java_6 to 9yrs"]:
             self.assertEqual(decide(t, self.OTHER)[0], "skip", t)
 
