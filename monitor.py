@@ -41,9 +41,6 @@ WORKDAY_PER_RUN = 20         # Workday companies fetched per run (oldest first, 
 WORKDAY_MAX_BUSY = 3         # stop reading Workday for this run after this many busy servers
 WORKDAY_FILTER_DAYS = 7      # remember each Workday site's India filter this long, which halves the requests
 WORKDAY_DELAY = 2.5          # seconds between Workday requests
-SMARTRECRUITERS_MINUTES = 10 # skip SmartRecruiters if read this recently (so every normal run reads it)
-BACKFILL_EXISTING = False    # True: alert for matching roles that ALREADY exist when a company is
-                             # first seen. False: silently record them, alert only on new postings.
 CATCH_UP_DAYS = 2            # the first time a company is read, also alert for matching open jobs
                              # posted at most this many days ago (0 = off). Jobs without a date don't count.
 MAX_DESC_FETCHES_PER_RUN = 150  # cap on description downloads per run; the rest wait for the next run
@@ -60,6 +57,14 @@ session.headers.update({"User-Agent": "Mozilla/5.0 (compatible; PersonalJobMonit
 _retry = Retry(total=3, backoff_factor=2, status_forcelist=[429, 500, 502, 503, 504],
                allowed_methods=frozenset(["GET", "POST"]))
 session.mount("https://", HTTPAdapter(max_retries=_retry))
+
+
+def fetch(method, url, **options):
+    """The site's reply, or an error if it answered with one."""
+    r = session.request(method, url, **options)
+    r.raise_for_status()
+    return r
+
 
 # Workday gets its own session: 429s are handled by hand (wait, then give up for this run)
 # instead of burning through automatic retries.
@@ -430,18 +435,15 @@ def fetch_description(job: dict) -> str:
         return ""
     time.sleep(1.5 if m[0] == "wd" else 0.5)
     if m[0] == "gh":
-        r = session.get(f"https://boards-api.greenhouse.io/v1/boards/{m[1]}/jobs/{m[2]}", timeout=20)
-        r.raise_for_status()
+        r = fetch("get", f"https://boards-api.greenhouse.io/v1/boards/{m[1]}/jobs/{m[2]}", timeout=20)
         return to_text(r.json().get("content"))
     if m[0] == "sr":
-        r = session.get(f"https://api.smartrecruiters.com/v1/companies/{m[1]}/postings/{m[2]}", timeout=20)
-        r.raise_for_status()
+        r = fetch("get", f"https://api.smartrecruiters.com/v1/companies/{m[1]}/postings/{m[2]}", timeout=20)
         sections = (r.json().get("jobAd") or {}).get("sections") or {}
         return to_text(" ".join((s or {}).get("text", "") for s in sections.values()))
     if m[0] == "oc":
-        r = session.get(f"https://{m[1]}/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails"
+        r = fetch("get", f"https://{m[1]}/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails"
                         f"?expand=all&onlyData=true&finder=ById;Id=%22{m[3]}%22,siteNumber={m[2]}", timeout=30)
-        r.raise_for_status()
         d = (r.json().get("items") or [{}])[0]
         return to_text(" ".join(d.get(k) or "" for k in (
             "ExternalDescriptionStr", "ExternalResponsibilitiesStr", "ExternalQualificationsStr")))
@@ -459,41 +461,34 @@ def fetch_description(job: dict) -> str:
         return to_text(info.get("jobDescription"))
     if m[0] == "ef":
         _, host, domain, jid, new_api = m
-        r = session.get(f"https://{host}/api/pcsx/position_details", timeout=25,
+        r = fetch("get", f"https://{host}/api/pcsx/position_details", timeout=25,
                         params={"position_id": jid, "domain": domain, "hl": "en"}) if new_api else \
-            session.get(f"https://{host}/api/apply/v2/jobs/{jid}", timeout=25, params={"domain": domain})
-        r.raise_for_status()
+            fetch("get", f"https://{host}/api/apply/v2/jobs/{jid}", timeout=25, params={"domain": domain})
         return to_text(r.json()["data"]["jobDescription"] if new_api else r.json()["job_description"])
     if m[0] == "ku":
-        r = session.get(f"https://careers.kula.ai/{m[1]}/{m[2]}", timeout=25)
-        r.raise_for_status()
+        r = fetch("get", f"https://careers.kula.ai/{m[1]}/{m[2]}", timeout=25)
         posting = re.search(r'ld\+json[^>]*>(.*?)</script>', r.text, re.S).group(1)
         return to_text(json.loads(posting)["description"])
     if m[0] == "rh":
-        r = session.get(m[1] + "candidatejobdetail", timeout=25, headers={"Accept": "application/json"},
+        r = fetch("get", m[1] + "candidatejobdetail", timeout=25, headers={"Accept": "application/json"},
                         params={"token": m[2], "jobSeq": m[3], "source": "CAREERSITE", "lang": "en"})
-        r.raise_for_status()
         text = re.sub(r"<style.*?</style>", " ", r.json()["jobVO"]["jobDesc"] or "", flags=re.S)
         return f"{m[4]} experience. {to_text(text)}"
     if m[0] == "apple":
-        r = session.get(f"https://jobs.apple.com/en-in/details/{m[1]}/{m[2]}", timeout=25)
-        r.raise_for_status()
+        r = fetch("get", f"https://jobs.apple.com/en-in/details/{m[1]}/{m[2]}", timeout=25)
         raw = re.search(r'__staticRouterHydrationData = JSON\.parse\((".*?")\);', r.text).group(1)
         d = json.loads(json.loads(raw))["loaderData"]["jobDetails"]["jobsData"]
         return to_text(" ".join(str(d.get(k) or "") for k in (
             "jobSummary", "description", "responsibilities", "minimumQualifications", "preferredQualifications")))
     if m[0] == "im":
-        r = session.get(f"https://jobs.klimb.io/indiamart/{m[1]}?source=careers", timeout=25)
-        r.raise_for_status()
+        r = fetch("get", f"https://jobs.klimb.io/indiamart/{m[1]}?source=careers", timeout=25)
         return f"{m[2]} experience. {page_text(r.text)}"
     if m[0] == "ph":
-        r = session.get(m[1], timeout=25)
-        r.raise_for_status()
+        r = fetch("get", m[1], timeout=25)
         data = r.text.partition("phApp.ddo = ")[2]
         return to_text(json.JSONDecoder().raw_decode(data)[0]["jobDetail"]["data"]["job"]["description"])
     if m[0] == "ld":  # a job page that carries its details in a standard JobPosting block
-        r = session.get(m[1], timeout=25)
-        r.raise_for_status()
+        r = fetch("get", m[1], timeout=25)
         for block in re.findall(r'ld\+json[^>]*>(.*?)</script>', r.text, re.S):
             posting = json.loads(block, strict=False)
             if isinstance(posting, dict) and posting.get("@type") == "JobPosting":
@@ -501,14 +496,12 @@ def fetch_description(job: dict) -> str:
                 return to_text(posting.get("description"))
         raise ValueError("no job details on the page")
     if m[0] == "db":
-        r = session.get(f"https://api-deutschebank.beesite.de/jobhtml/{m[1]}.json", timeout=25)
-        r.raise_for_status()
+        r = fetch("get", f"https://api-deutschebank.beesite.de/jobhtml/{m[1]}.json", timeout=25)
         return to_text(r.json()["html"])
     if m[0] == "sf":
         return to_text(salesforce_descriptions().get(m[1]))
     if m[0] == "page":  # a plain web page: keep the part between two known phrases
-        r = session.get(m[1], timeout=25)
-        r.raise_for_status()
+        r = fetch("get", m[1], timeout=25)
         return page_text(r.text).partition(m[2])[2].partition(m[3])[0]
     return ""
 
@@ -564,8 +557,7 @@ def _date_from_ms(ms):
 
 
 def fetch_greenhouse(slug, name):
-    r = session.get(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs", timeout=20)
-    r.raise_for_status()
+    r = fetch("get", f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs", timeout=20)
     return [{
         "id": f"gh:{slug}:{j['id']}",
         "company": name,
@@ -578,8 +570,7 @@ def fetch_greenhouse(slug, name):
 
 
 def fetch_lever(slug, name):
-    r = session.get(f"https://api.lever.co/v0/postings/{slug}?mode=json", timeout=20)
-    r.raise_for_status()
+    r = fetch("get", f"https://api.lever.co/v0/postings/{slug}?mode=json", timeout=20)
     out = []
     for j in r.json():
         cats = j.get("categories") or {}
@@ -602,8 +593,7 @@ def fetch_lever(slug, name):
 
 
 def fetch_ashby(slug, name):
-    r = session.get(f"https://api.ashbyhq.com/posting-api/job-board/{slug}", timeout=20)
-    r.raise_for_status()
+    r = fetch("get", f"https://api.ashbyhq.com/posting-api/job-board/{slug}", timeout=20)
     out = []
     for j in r.json().get("jobs", []):
         if j.get("isListed") is False:
@@ -624,10 +614,9 @@ def fetch_ashby(slug, name):
 def fetch_smartrecruiters(slug, name):
     out, offset = [], 0
     while offset < 500:
-        r = session.get(
+        r = fetch("get", 
             f"https://api.smartrecruiters.com/v1/companies/{slug}/postings",
             params={"limit": 100, "offset": offset, "country": "in"}, timeout=20)
-        r.raise_for_status()
         data = r.json()
         content = data.get("content", [])
         for j in content:
@@ -780,9 +769,8 @@ def fetch_oracle(name, host, site):
     base = f"https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitions"
 
     def search(extra):
-        r = session.get(f"{base}?onlyData=true&expand=requisitionList.secondaryLocations&finder=findReqs;"
+        r = fetch("get", f"{base}?onlyData=true&expand=requisitionList.secondaryLocations&finder=findReqs;"
                         f"siteNumber={site},facetsList=LOCATIONS,{extra},sortBy=POSTING_DATES_DESC", timeout=30)
-        r.raise_for_status()
         return read_json(r)["items"][0]
 
     india = [x["Id"] for x in search("limit=1").get("locationsFacet") or [] if x.get("Name") == "India"]
@@ -811,7 +799,7 @@ def fetch_amazon():
     """Fetches India software/data/ML roles from Amazon's public search JSON API."""
     out, offset = [], 0
     while offset < 1000:
-        r = session.get(
+        r = fetch("get", 
             "https://www.amazon.jobs/en/search.json",
             params={
                 "country": "IND",
@@ -822,7 +810,6 @@ def fetch_amazon():
             },
             timeout=25,
         )
-        r.raise_for_status()
         jobs = r.json().get("jobs", [])
         if not jobs:
             break
@@ -851,8 +838,7 @@ def fetch_amazon():
 
 def fetch_deshaw():
     """D. E. Shaw India's public openings, read from the data inside its careers page."""
-    r = session.get("https://www.deshawindia.com/careers", timeout=30)
-    r.raise_for_status()
+    r = fetch("get", "https://www.deshawindia.com/careers", timeout=30)
     page = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', r.text, re.S)
     jobs = json.loads(page.group(1))["props"]["pageProps"]["regularJobs"]
     if not jobs:  # their page marks a failed load with an empty list
@@ -876,8 +862,7 @@ def fetch_deshaw():
 
 def fetch_cloudflare():
     """On Greenhouse, but the city is only in the "offices" list ("In-Office" is the location)."""
-    r = session.get("https://boards-api.greenhouse.io/v1/boards/cloudflare/jobs?content=true", timeout=40)
-    r.raise_for_status()
+    r = fetch("get", "https://boards-api.greenhouse.io/v1/boards/cloudflare/jobs?content=true", timeout=40)
     return [{
         "id": f"gh:cloudflare:{j['id']}",
         "company": "Cloudflare",
@@ -894,12 +879,11 @@ def fetch_eightfold(name, host, domain, new_api):
     out, seen_ids = [], set()
     while len(out) < EIGHTFOLD_MAX_JOBS:
         if new_api:
-            r = session.get(f"https://{host}/api/pcsx/search", timeout=25, params={
+            r = fetch("get", f"https://{host}/api/pcsx/search", timeout=25, params={
                 "domain": domain, "query": "", "location": "India", "start": len(out), "sort_by": "timestamp"})
         else:
-            r = session.get(f"https://{host}/api/apply/v2/jobs", timeout=25, params={
+            r = fetch("get", f"https://{host}/api/apply/v2/jobs", timeout=25, params={
                 "domain": domain, "location": "India", "start": len(out), "num": 10, "sort_by": "timestamp"})
-        r.raise_for_status()
         data = r.json()["data"] if new_api else r.json()
         jobs = [j for j in data["positions"] if j["id"] not in seen_ids]
         for j in jobs:
@@ -920,8 +904,7 @@ def fetch_eightfold(name, host, domain, new_api):
 
 def fetch_kula(slug, name):
     """The job list is inside the page as escaped JSON chunks."""
-    r = session.get(f"https://careers.kula.ai/{slug}", timeout=30)
-    r.raise_for_status()
+    r = fetch("get", f"https://careers.kula.ai/{slug}", timeout=30)
     page = "".join(json.loads(f'"{x}"') for x in re.findall(
         r'self\.__next_f\.push\(\[1,"((?:[^"\\]|\\.)*)"\]\)', r.text))
     links = {n: path for path, n in re.findall(rf"/{slug}/((\d+)-[\w-]+)", r.text)}
@@ -949,15 +932,13 @@ def fetch_kula(slug, name):
 
 def fetch_ripplehire(slug, name, page_url, searches):
     """Indian banks' job system. The careers page holds the public key its job list needs."""
-    r = session.get(page_url, timeout=25)
-    r.raise_for_status()
+    r = fetch("get", page_url, timeout=25)
     key = re.search(r"token=(\w+)&(?:amp;)?source=CAREERSITE", f"{r.url} {r.text}").group(1)
     base, found = f"https://{slug}.ripplehire.com/candidate/", {}
     for text in searches:
-        r = session.post(base + "candidatejobsearch", timeout=40, headers={"Accept": "application/json"},
+        r = fetch("post", base + "candidatejobsearch", timeout=40, headers={"Accept": "application/json"},
                          data={"lang": "en", "careerSiteUrlParams": json.dumps({
                              "page": 0, "search": text, "token": key, "source": "CAREERSITE", "pagesize": 1000})})
-        r.raise_for_status()
         found.update((j["jobSeq"], j) for j in r.json()["jobVoList"] or [])
     return [{
         "id": f"rh:{slug}:{seq}",
@@ -971,8 +952,7 @@ def fetch_ripplehire(slug, name, page_url, searches):
 
 
 def fetch_keka(slug, name, account):
-    r = session.get(f"https://{slug}.keka.com/careers/api/embedjobs/default/active/{account}", timeout=25)
-    r.raise_for_status()
+    r = fetch("get", f"https://{slug}.keka.com/careers/api/embedjobs/default/active/{account}", timeout=25)
     return [{
         "id": f"kk:{slug}:{j['id']}",
         "company": name,
@@ -995,8 +975,7 @@ def keka_years(text):
 
 def fetch_job_feed(name, prefix, url):
     """Some sites publish every job worldwide as one big file, so it's read less often (see JOB_FEEDS)."""
-    r = session.get(url, timeout=60)
-    r.raise_for_status()
+    r = fetch("get", url, timeout=60)
     postings = re.findall(r"<job>(.*?)</job>", r.content.decode("utf-8"), re.S)
     if not postings:
         raise ValueError(f"{name}: no jobs in the file")
@@ -1020,12 +999,11 @@ def fetch_phenom(name, site, india):
     """India jobs from a careers site run by Phenom."""
     out, start = [], 0
     while start < 500:
-        r = session.post(f"{site}/widgets", timeout=30, json={
+        r = fetch("post", f"{site}/widgets", timeout=30, json={
             "lang": "en_us", "deviceType": "desktop", "country": "us", "pageName": "search-results",
             "ddoKey": "refineSearch", "sortBy": "Most recent", "from": start, "size": 100, "jobs": True,
             "counts": True, "all_fields": ["country"], "clearAll": False, "jdsource": "facets",
             "isSliderEnable": False, "keywords": "", "global": True, "selected_fields": {"country": [india]}})
-        r.raise_for_status()
         data = r.json()["refineSearch"]
         jobs = data["data"]["jobs"]
         for j in jobs:
@@ -1049,8 +1027,7 @@ def fetch_deutsche_bank():
               "SearchParameters": {"FirstItem": 1, "CountItem": 500,
                                    "Sort": [{"Criterion": "PublicationStartDate", "Direction": "DESC"}]},
               "SearchCriteria": [{"CriterionName": "PositionLocation.Country", "CriterionValue": "81"}]}  # India
-    r = session.get("https://api-deutschebank.beesite.de/search/", params={"data": json.dumps(search)}, timeout=40)
-    r.raise_for_status()
+    r = fetch("get", "https://api-deutschebank.beesite.de/search/", params={"data": json.dumps(search)}, timeout=40)
     out = []
     for item in r.json()["SearchResult"]["SearchResultItems"]:
         j = item["MatchedObjectDescriptor"]
@@ -1070,9 +1047,8 @@ def fetch_deutsche_bank():
 def fetch_wells_fargo():
     out, page = [], 1
     while page <= 10:
-        r = session.get("https://www.wellsfargojobs.com/en/jobs/", timeout=30,
+        r = fetch("get", "https://www.wellsfargojobs.com/en/jobs/", timeout=30,
                         params={"country": "India", "pagesize": 50, "page": page})
-        r.raise_for_status()
         cards = r.text.split('<div class="card card-job')[1:]
         if page == 1 and not cards:
             raise ValueError("Wells Fargo: no jobs on the page")
@@ -1097,9 +1073,8 @@ def fetch_wells_fargo():
 def fetch_nike():
     out, page = {}, 1
     while page <= 30:
-        r = session.get(f"https://careers.nike.com/jobs/page/{page}", timeout=30,
+        r = fetch("get", f"https://careers.nike.com/jobs/page/{page}", timeout=30,
                         params={"filter[country][0]": "India"})
-        r.raise_for_status()
         state = r.text.partition("window.__PRELOAD_STATE__ = ")[2]
         data = json.JSONDecoder().raw_decode(state)[0]["jobSearch"]
         for j in data["jobs"]:
@@ -1126,8 +1101,7 @@ SALESFORCE_FILES = "https://a.sfdcstatic.com/digital/xsf/careers/prod/"
 
 def fetch_salesforce():
     """The job list comes without descriptions; those are in a second, bigger file (salesforce_descriptions)."""
-    r = session.get(SALESFORCE_FILES + "jobs_1.json", timeout=40)
-    r.raise_for_status()
+    r = fetch("get", SALESFORCE_FILES + "jobs_1.json", timeout=40)
     out = []
     for j in r.json()["Report_Entry"]:
         if "India" not in (j.get("Countries") or []):
@@ -1148,15 +1122,13 @@ def fetch_salesforce():
 
 @lru_cache(maxsize=1)
 def salesforce_descriptions():
-    r = session.get(SALESFORCE_FILES + "jobs_2.json", timeout=60)
-    r.raise_for_status()
+    r = fetch("get", SALESFORCE_FILES + "jobs_2.json", timeout=60)
     return {j["Job_Requisition_Ref_ID"]: j.get("Job_Description") for j in r.json()["Report_Entry"]}
 
 
 def fetch_sharechat():
-    r = session.post("https://sharechat.mynexthire.com/employer/careers/reqlist/get", timeout=30,
+    r = fetch("post", "https://sharechat.mynexthire.com/employer/careers/reqlist/get", timeout=30,
                      json={"source": "careers", "code": "", "filterByBuId": -1})
-    r.raise_for_status()
     out = []
     for j in r.json()["reqDetailsBOList"]:
         page = {"pageType": "jd", "cvSource": "careers", "reqId": j["reqId"],
@@ -1187,8 +1159,7 @@ def _date_from_rss(text):
 
 
 def fetch_infor():
-    r = session.get("https://careers.infor.com/jobs.rss", timeout=40)
-    r.raise_for_status()
+    r = fetch("get", "https://careers.infor.com/jobs.rss", timeout=40)
     out = []
     for x in re.findall(r"<item>(.*?)</item>", r.content.decode("utf-8"), re.S):
         f = dict(re.findall(r"<(title|link|pubDate|content:encoded)>(.*?)</\1>", x, re.S))
@@ -1209,9 +1180,8 @@ def fetch_infor():
 def fetch_epam():
     out = []
     while len(out) < 500:
-        r = session.get("https://careers.epam.com/api/jobs/v2/search/careers-i18n", timeout=30, params={
+        r = fetch("get", "https://careers.epam.com/api/jobs/v2/search/careers-i18n", timeout=30, params={
             "from": len(out), "size": 50, "lang": "en", "facets": "country=4060741400035606931"})  # India
-        r.raise_for_status()
         data = r.json()["data"]
         for j in data["jobs"]:
             category = j.get("category") or {}
@@ -1231,10 +1201,9 @@ def fetch_epam():
 
 
 def fetch_apple():
-    """Apple's newest India jobs that mention Java (its search covers the description)."""
-    r = session.get("https://jobs.apple.com/en-in/search", timeout=30,
-                    params={"location": "india-INDC", "search": "java", "sort": "newest"})
-    r.raise_for_status()
+    """Apple's newest India jobs that mention engineers (its search covers the description)."""
+    r = fetch("get", "https://jobs.apple.com/en-in/search", timeout=30,
+                    params={"location": "india-INDC", "search": "engineer", "sort": "newest"})
     raw = re.search(r'__staticRouterHydrationData = JSON\.parse\((".*?")\);', r.text).group(1)
     jobs = json.loads(json.loads(raw))["loaderData"]["search"]["searchResults"]
     return [{
@@ -1252,11 +1221,10 @@ def fetch_cult():
     """Cure.fit / Cult.fit, all India."""
     out = []
     while len(out) < 400:
-        r = session.post("https://public.zwayam.com/jobs/search", timeout=25, data={
+        r = fetch("post", "https://public.zwayam.com/jobs/search", timeout=25, data={
             "domain": "careers.cult.fit", "companyId": "MTU0NzA=",
             "filterCri": json.dumps({"paginationStartNo": len(out), "selectedCall": "sort", "anyOfTheseWords": "",
                                      "sortCriteria": {"name": "modifiedDate", "isAscending": False}})})
-        r.raise_for_status()
         data = r.json()["data"]
         for j in (x["_source"] for x in data["data"]):
             out.append({
@@ -1275,8 +1243,7 @@ def fetch_cult():
 
 
 def fetch_indiamart():
-    r = session.get("https://joblist.klimb.io/indiamart", timeout=25)
-    r.raise_for_status()
+    r = fetch("get", "https://joblist.klimb.io/indiamart", timeout=25)
     out = []
     for block in re.split(r'(?=<div\s+data-template-department=)', r.text)[1:]:
         jid = re.search(r"/indiamart/([0-9a-f]{24})", block)
@@ -1302,15 +1269,13 @@ def fetch_indiamart():
 def fetch_jio():
     """The newest 10 jobs in Jio's two technical categories."""
     base = "https://careers.jio.com/"
-    r = session.get(base + "frmJobCategories.aspx", timeout=30)
-    r.raise_for_status()
+    r = fetch("get", base + "frmJobCategories.aspx", timeout=30)
     links = [(to_text(label), href) for href, label in
              re.findall(r'href="(frmfuncwisejob[^"]+)">(.*?)</a>', r.text, re.S)]
     out = []
     for category in ("IT & Systems", "Engineering & Technology"):
         href = next(h for label, h in links if category in label)
-        r = session.get(base + html.unescape(href).replace("+", "%2B"), timeout=30)
-        r.raise_for_status()
+        r = fetch("get", base + html.unescape(href).replace("+", "%2B"), timeout=30)
         for href, title, jid, city, posted in re.findall(
                 r'href="(frmjobdescription[^"]+)">([^<]*?)\(\s*(\d+)\s*\)</a>.*?_Label2_\d+">(.*?)</span>'
                 r'.*?_Label1_\d+">(.*?)</span>', r.text, re.S):
@@ -1382,25 +1347,14 @@ def group_pending(pending: list) -> list:
 
 
 # ---------- STATE ----------
-def load_state(today: date) -> dict:
+def load_state() -> dict:
     empty = {"seen": {}, "baselined": [], "fail_counts": {}, "retries": {},
              "last_fetched": {}, "workday_filters": {}, "initialized": False}
     if not os.path.exists(STATE_FILE):
         return empty
     with open(STATE_FILE, encoding="utf-8") as f:
         data = json.load(f)
-    if isinstance(data, list):  # oldest format: plain list of IDs
-        data = {"seen": data, "baselined": [], "initialized": True}
-    if isinstance(data.get("seen"), list):  # previous format: list -> {id: last_seen_date}
-        data["seen"] = {i: today.isoformat() for i in data["seen"]}
-    data.setdefault("seen", {})
-    data.setdefault("baselined", [])
-    data.setdefault("fail_counts", {})
-    data.setdefault("retries", {})
-    data.setdefault("last_fetched", {})
-    data.setdefault("workday_filters", {})
-    data.setdefault("initialized", True)
-    return data
+    return {**empty, **data}
 
 
 def save_state(seen: dict, baselined: set, fail_counts: dict, retries: dict,
@@ -1550,7 +1504,7 @@ def main():
     start = time.monotonic()
     today = date.today()
     today_s = today.isoformat()
-    state = load_state(today)
+    state = load_state()
     first_run = not state["initialized"]
     seen, baselined = state["seen"], set(state["baselined"])
     fail_counts, retries = state["fail_counts"], state["retries"]
@@ -1563,7 +1517,7 @@ def main():
     # fetched first). Everything else is fetched in parallel.
     wd_all = [s for s in sources if s["label"].startswith("wd2/")]
     def read_recently(s):
-        wait = SMARTRECRUITERS_MINUTES if s["label"].startswith("sr/") else s.get("every_minutes", 0)
+        wait = s.get("every_minutes", 0)
         cutoff = (datetime.now(timezone.utc) - timedelta(minutes=wait)).isoformat()
         return wait and last_fetched.get(s["label"], "") > cutoff
 
@@ -1594,7 +1548,7 @@ def main():
             continue
         fail_counts[label] = 0
         ok_labels.add(label)
-        if label.startswith(("wd2/", "sr/")) or src.get("every_minutes"):
+        if label.startswith("wd2/") or src.get("every_minutes"):
             last_fetched[label] = datetime.now(timezone.utc).isoformat()
 
         # Jobs outside India are never remembered, so a city added to LOCATION_REGEX later still counts
@@ -1606,7 +1560,7 @@ def main():
                 seen[j["id"]] = today_s
         new = [j for j in jobs if j["id"] not in seen and j["id"] not in abroad]
 
-        if label not in baselined and not BACKFILL_EXISTING:
+        if label not in baselined:
             # first time we see this source: silently record all but the most recent jobs
             recent = []
             for j in new:
@@ -1619,7 +1573,7 @@ def main():
         baselined.add(label)
         candidates += new
 
-    if not first_run or BACKFILL_EXISTING:
+    if not first_run:
         # newest first, so a backlog never holds up fresh jobs. No date: it only just appeared
         candidates.sort(key=lambda j: job_age(j, today) or 0)
         for j in candidates:
@@ -1667,20 +1621,13 @@ def main():
     cutoff = (today - timedelta(days=PRUNE_AFTER_DAYS)).isoformat()
     seen = {k: v for k, v in seen.items() if v >= cutoff or k.startswith(failed_prefixes)}
 
-    if first_run and not BACKFILL_EXISTING:
+    if first_run:
         save_state(seen, baselined, fail_counts, retries, last_fetched)
         send_telegram(f"Job monitor initialized. Tracking {len(seen)} existing roles "
                       f"across {len(sources) - len(failed)} companies.")
         return
 
     alerts = group_pending(pending)
-    if first_run:
-        try:
-            send_telegram(f"Job monitor started on {len(sources) - len(failed)} companies. "
-                          f"Sending matching roles that already exist, up to {MAX_ALERTS_PER_RUN} "
-                          f"per run until all are delivered.")
-        except Exception as e:
-            print(f"::warning::Telegram send failed: {redact(e)}")
     sent = 0
     for job in alerts[:MAX_ALERTS_PER_RUN]:
         try:

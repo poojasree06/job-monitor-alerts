@@ -289,7 +289,7 @@ class CatchUp(unittest.TestCase):
 
     def test_edited_greenhouse_job_is_not_new(self):
         reply = mock.Mock(json=lambda: {"jobs": [{"id": 1, "title": "Java Developer", "updated_at": "2026-12-24"}]})
-        with mock.patch.object(monitor.session, "get", lambda *a, **k: reply):
+        with mock.patch.object(monitor, "fetch", lambda *a, **k: reply):
             self.assertEqual(monitor.fetch_greenhouse("x", "X")[0]["date"], "")
 
     def test_date_formats(self):
